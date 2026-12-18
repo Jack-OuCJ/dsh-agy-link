@@ -277,10 +277,10 @@ test('setOverride writes runtime-overrides.json under the temp state dir', (t) =
 
 test('setOverride logs instead of throwing when the state dir cannot be created', (t) => {
   const root = sandbox(t)
-  // Make `agy-link` a regular FILE so mkdirSync(..., {recursive:true}) fails.
-  writeFileSync(join(root, 'agy-link'), 'blocker')
   const lines: string[] = []
   const services = createHostServices(asCtx({ logger: { info: (m: string) => lines.push(m) } }), {})
+  writeFileSync(join(root, 'blocked'), 'blocker') // Simulate a disk failure after startup.
+  process.env.DSH_HOME = join(root, 'blocked')
   assert.doesNotThrow(() => services.setOverride('defaultEffort', 'low'))
   assert.ok(lines.some((l) => l.includes('failed to persist override')), 'failure is logged')
 })
@@ -376,16 +376,15 @@ test('createHostServices wires per-account catalog into pool.isModelSupported an
 
 test('rememberEffortUnsupported logs instead of throwing when persistence fails', (t) => {
   const root = sandbox(t)
-  writeFileSync(join(root, 'agy-link'), 'blocker')
   const lines: string[] = []
   const services = createHostServices(asCtx({ logger: { info: (m: string) => lines.push(m) } }), {})
+  writeFileSync(join(root, 'blocked'), 'blocker')
+  process.env.DSH_HOME = join(root, 'blocked')
   assert.doesNotThrow(() => services.rememberEffortUnsupported('m'))
   assert.ok(lines.some((l) => l.includes('failed to persist the effort-unsupported')), 'failure is logged')
 })
 
-// ---------------------------------------------------------------------------
 // sessionsSvc
-// ---------------------------------------------------------------------------
 
 test('sessionsSvc prefers ctx.get("sessions") and falls back to ctx.sessions', (t) => {
   sandbox(t)

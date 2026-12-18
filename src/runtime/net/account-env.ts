@@ -8,6 +8,7 @@ import { homedir } from 'node:os'
 import { isGeminiKeyAccountId, GEMINI_KEY_ACCOUNT_ID } from '../../common/routing-types.ts'
 import type { PluginConfig } from '../../common/types.ts'
 import { ensureLoopbackNoProxy, foldProxyEnvCase, isolatedHomeEnv, proxyEnvFor } from '../agy/env.ts'
+import { officialAgyEnv } from '../agy/official-env.ts'
 import { detectSystemProxy } from './system-proxy.ts'
 
 export interface GeminiKeyCredentials {
@@ -139,6 +140,11 @@ export function buildAgyEnvWithProxy(input: BuildAgyEnvWithProxyInput): NodeJS.P
 }
 
 export function buildAgyEnv(input: BuildAgyEnvInput): NodeJS.ProcessEnv {
+  if (input.cfg.runtimeMode === 'official_native') {
+    const env = officialAgyEnv(input.base)
+    if (input.sessionId) env.DSH_MCP_SESSION = input.sessionId
+    return applyTelemetry(env, input)
+  }
   const isKeyAcc = isGeminiKeyAccountId(input.account?.id)
   const useKey = isKeyAcc || (input.account === undefined && input.cfg.authMode === 'gemini_api_key')
   const creds = useKey ? geminiKeyCredentialsReader?.(input.account?.id) : null
@@ -160,6 +166,10 @@ export function buildAgyEnv(input: BuildAgyEnvInput): NodeJS.ProcessEnv {
     delete env.GOOGLE_API_KEY
     delete env.GOOGLE_GEMINI_BASE_URL
   }
+  return applyTelemetry(env, input)
+}
+
+function applyTelemetry(env: NodeJS.ProcessEnv, input: BuildAgyEnvInput): NodeJS.ProcessEnv {
   if (input.telemetryFlags === true && input.cfg.disableTelemetry) {
     env.DO_NOT_TRACK = '1'
     env.DISABLE_TELEMETRY = '1'

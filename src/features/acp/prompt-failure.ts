@@ -24,8 +24,18 @@ import type { RunRecording } from '../../host/recording.ts'
 import type { RunOutcome } from '../../runtime/agy/process.ts'
 import type { AttemptDeps, AttemptInput } from '../../provider/attempt.ts'
 import { classifyFailure } from '../../provider/failure.ts'
+import { redactSecretsInText } from '../../common/proxy-validate.ts'
+import { isOfficialAuthError, OFFICIAL_SIGN_IN } from './auth-heal.ts'
 import type { LiveQuotaFailoverState } from '../../provider/quota-failover.ts'
 import type { AcpPromptOutcome } from './settle.ts'
+
+/** Unlike managed mode, session-open errors never select a second transport. */
+export function officialOpeningFailure(message: string, auth: boolean) {
+  if (auth) return { kind: 'error' as const, code: Err.AUTH, message: OFFICIAL_SIGN_IN }
+  const detail = redactSecretsInText(message).slice(0, 300)
+  const network = isTransportFailure({ rawErrText: message })
+  return { kind: 'error' as const, code: network ? Err.NETWORK : Err.AGY_ERROR, message: `Could not open agy ACP session: ${detail}` }
+}
 
 export interface PromptFailureInput {
   cfg: AttemptInput['cfg']
@@ -54,6 +64,9 @@ export interface PromptFailureInput {
   resolvedInTurn?: ResolvedBackgroundWork
   releaseHoldPin?: () => void
 }
+
+/** end_turn without agent output is not evidence of a dead child. */
+export class EmptyAcpTurnError extends Error {}
 
 export function buildEmptyAcpTurnMessage(errText: string, logText: string, textOnly: string): string {
   const first = (s: string) => s.trim().split(/\r?\n/, 1)[0]?.trim() ?? ''
@@ -120,7 +133,9 @@ export function buildPromptFailure(opts: PromptFailureInput): AcpPromptOutcome {
     cfg,
     outcome,
     parser: new StreamJsonParser(),
-    sawAuthFailure: looksLikeAuthFailure(rawErrText),
+    sawAuthFailure: cfg.runtimeMode === 'official_native'
+      ? isOfficialAuthError(`${opts.failureBanner ?? ''}\n${rawErrText}`)
+      : looksLikeAuthFailure(rawErrText),
     consumable: false,
     transportFailure: transport,
     keyringJitter: looksLikeAuthVerificationJitter(`${errText} ${logText}`),
@@ -129,6 +144,16 @@ export function buildPromptFailure(opts: PromptFailureInput): AcpPromptOutcome {
     silentTimeout: timedOut && !opts.emittedAny,
     ...(opts.failureBanner !== undefined ? { failureBanner: opts.failureBanner } : {}),
   }) ?? { kind: aborted ? 'aborted' : 'error', code: Err.AGY_ERROR, message: msg }
+  if (cfg.runtimeMode === 'official_native') {
+    if (failure.code === Err.AUTH) failure.message = OFFICIAL_SIGN_IN
+    else if (failure.code === Err.NETWORK) failure.message = 'agy ACP could not reach Google. Check your network and try again.'
+    // No proof of a crash or of non-execution: automatic PROCESS_EXIT replay
+    // could dispatch a second agent task after a successful empty end_turn.
+    else if (failure.code === Err.PROCESS_EXIT && !opts.failureBanner && opts.err instanceof EmptyAcpTurnError) {
+      failure.code = Err.EMPTY_RESPONSE
+      failure.message = 'agy ACP returned no output. Check the task state before retrying.'
+    } else failure.message = redactSecretsInText(failure.message)
+  }
   // A transport or capacity-overload failure without a backoff makes the retry
   // path hammer the same upstream instantly.
   if ((transport || failure.code === Err.OVERLOADED) && failure.retryAfterMs === undefined) {
@@ -150,4 +175,3 @@ export function buildPromptFailure(opts: PromptFailureInput): AcpPromptOutcome {
     ...(opts.releaseHoldPin === undefined ? {} : { releaseHoldPin: opts.releaseHoldPin }),
   }
 }
-

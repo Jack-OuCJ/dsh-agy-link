@@ -6,6 +6,7 @@
 // budget. The dependency points one way only — prompt.ts imports this module —
 // so the plan's dependency contract (`PromptPlanDeps`) lives here as well and
 // is re-exported from prompt.ts for its existing importers.
+import { homedir } from 'node:os'
 import type { Message } from '@deepseek-ai/dsh-llm'
 import type { CompactionNotice } from '../common/compaction.ts'
 import type { ManagedAccount } from '../common/pool-types.ts'
@@ -268,8 +269,10 @@ export function resolvePromptBinding(input: ResolveBindingInput): ResolvedPrompt
   if (!persistBinding) return { binding: undefined, compactionNotice: undefined }
   const { sessionKey, isAux } = ctx
 
-  let binding = sessionAccountKey !== '' ? deps.store.get(sessionAccountKey) : undefined
-  if (binding === undefined && bindingKey !== '') {
+  const official = cfg.runtimeMode === 'official_native'
+  const exactKey = official ? bindingKey : sessionAccountKey
+  let binding = exactKey !== '' ? deps.store.get(exactKey) : undefined
+  if (!official && binding === undefined && bindingKey !== '') {
     binding = deps.store.get(bindingKey)
     if (binding === undefined && account === undefined) {
       for (const [k, b] of Object.entries(deps.store.all())) {
@@ -294,7 +297,8 @@ export function resolvePromptBinding(input: ResolveBindingInput): ResolvedPrompt
   // under account B, and adopting it there produced "conversation not found".
   if (binding === undefined && !isAux && sessionKey !== '') {
     const live = deps.getActiveRun(sessionKey)
-    const liveCid = live !== undefined && !live.isSettled && (live.accountHome ?? '') === (account?.dir ?? '')
+    const home = official ? homedir() : account?.dir ?? ''
+    const liveCid = live !== undefined && !live.isSettled && (live.accountHome ?? '') === home
       ? live.conversationId
       : null
     if (liveCid) {
@@ -316,8 +320,8 @@ export function resolvePromptBinding(input: ResolveBindingInput): ResolvedPrompt
     binding.model &&
     resolveModelSlug(binding.model) !== resolveModelSlug(currentModel)
   ) {
-    if (sessionAccountKey !== '') deps.store.delete(sessionAccountKey)
-    clearStaleFamilyModelBindings(deps.store, bindingKey, currentModel, account)
+    if (exactKey !== '') deps.store.delete(exactKey)
+    if (!official) clearStaleFamilyModelBindings(deps.store, bindingKey, currentModel, account)
     binding = undefined
   }
 
@@ -345,7 +349,7 @@ export function resolvePromptBinding(input: ResolveBindingInput): ResolvedPrompt
           if (now - t > 120_000) deps.recentlyCompactedSessions.delete(k)
         }
       }
-      for (const k of Object.keys(deps.store.all())) {
+      for (const k of official ? [exactKey] : Object.keys(deps.store.all())) {
         if (k === sessionKey || k.startsWith(sessionKey + ':')) {
           deps.store.delete(k)
         }

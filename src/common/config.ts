@@ -3,6 +3,7 @@
 // hot changes and survives restarts; the env is read per call so a changed
 // process environment is honored without reload.
 import { defaultConfig, type PluginConfig } from './types.ts'
+import { applyRuntimePolicy, parseRuntimeMode } from './runtime-mode.ts'
 import {
   asAuthMode,
   asAutoCompactOverride,
@@ -15,7 +16,7 @@ import {
   asWarmupWindows,
 } from './config-coercers.ts'
 import { MIN_WARMUP_INTERVAL_HOURS } from './timeouts.ts'
-import { readFileSync, existsSync } from 'node:fs'
+import { readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { delimiter, join } from 'node:path'
 
@@ -44,18 +45,20 @@ export function overridesPath(): string {
   return join(stateDir(), 'runtime-overrides.json')
 }
 
-function readJson(file: string): Record<string, unknown> {
-  try {
-    if (!existsSync(file)) return {}
-    const v = JSON.parse(readFileSync(file, 'utf8'))
-    return v && typeof v === 'object' ? (v as Record<string, unknown>) : {}
-  } catch {
-    return {}
-  }
-}
-
+// This file selects the credential boundary. Only absence (legacy installation)
+// may fall back to defaults. Never replace broken configuration on a later write.
 export function readOverrides(file = overridesPath()): OverridesFile {
-  return readJson(file)
+  let v: unknown
+  try {
+    v = JSON.parse(readFileSync(file, 'utf8'))
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return {}
+    throw new Error('Cannot load runtime-overrides.json; repair the file before starting Agy Link')
+  }
+  if (!v || typeof v !== 'object' || Array.isArray(v)) throw new Error('Invalid runtime-overrides.json: expected an object')
+  const values = v as OverridesFile
+  if ('runtimeMode' in values) parseRuntimeMode(values.runtimeMode)
+  return values
 }
 
 /**
@@ -130,10 +133,10 @@ export function resolveConfig(
   entry: Record<string, unknown> | undefined,
   env: NodeJS.ProcessEnv = process.env,
   overrides: OverridesFile = readOverrides(),
+  activeMode?: PluginConfig['runtimeMode'],
 ): PluginConfig {
   const base = defaultConfig()
-  const e = entry ?? {}
-  const layers: Array<Record<string, unknown>> = [overrides, e]
+  const layers: Array<Record<string, unknown>> = [overrides, entry ?? {}]
   // Runtime overrides may explicitly clear a string setting to `''` even when
   // the Cordis entry supplied a non-empty value; entry layers still skip `''`
   // because cordis.patch.yml defaults unset env vars to `''`.
@@ -212,7 +215,7 @@ export function resolveConfig(
     mediaMaxImages: asNum(get('mediaMaxImages')) ?? base.mediaMaxImages,
     mcpBridge: asBool(get('mcpBridge')) ?? base.mcpBridge,
     mcpSchemaDoctor: asBool(get('mcpSchemaDoctor')) ?? base.mcpSchemaDoctor,
-    mcpBridgeScope: [env.DSH_AGY_MCP_BRIDGE_SCOPE, overrides.mcpBridgeScope, e.mcpBridgeScope]
+    mcpBridgeScope: [env.DSH_AGY_MCP_BRIDGE_SCOPE, overrides.mcpBridgeScope, entry?.mcpBridgeScope]
       .find(value => value === 'all' || value === 'host-only') ?? base.mcpBridgeScope,
     mcpConfigScope: asMcpConfigScope(get('mcpConfigScope')) ?? base.mcpConfigScope,
     mcpConfigPath: asString(get('mcpConfigPath')) ?? base.mcpConfigPath,
@@ -584,5 +587,10 @@ export function resolveConfig(
   if (env.DSH_AGY_GEMINI_BASE_URL !== undefined) {
     cfg.geminiBaseUrl = asGeminiBaseUrl(env.DSH_AGY_GEMINI_BASE_URL) ?? cfg.geminiBaseUrl
   }
-  return cfg
+  return applyRuntimePolicy(cfg, activeMode ?? requestedRuntimeMode(entry, env, overrides))
+}
+
+export function requestedRuntimeMode(entry?: OverridesFile, env = process.env, overrides = readOverrides()) {
+  const configured = Object.hasOwn(overrides, 'runtimeMode') ? overrides.runtimeMode : entry?.runtimeMode
+  return parseRuntimeMode(env.DSH_AGY_RUNTIME_MODE ?? configured)
 }

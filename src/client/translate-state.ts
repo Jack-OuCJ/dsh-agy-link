@@ -9,7 +9,7 @@
 import { h, useEffect, useState, win, base, currentSessionId, type ClientContextLike } from './translate-context.ts'
 import { timedSignal, STATUS_TIMEOUT_MS } from './api.ts'
 import { isScrollActive, onScrollIdle } from './scroll-guard.ts'
-import { isUiVisible, useStatusSelector } from './status.ts'
+import { isUiVisible, managedRoutesAvailable, useStatusSelector } from './status.ts'
 import { geminiMark } from './translate-card.ts'
 
 const TRANSLATE_REQUEST_TIMEOUT_MS = 180_000
@@ -329,7 +329,7 @@ export const TranslateAction = (props?: Record<string, unknown>): unknown => {
 	const ctx = props?.ctx as ClientContextLike | undefined
 	const sessionId = injectedSession !== '' ? injectedSession : ctx === undefined ? '' : currentSessionId(ctx)
 	const key = actionKey(sessionId, messageId)
-	const visible = useStatusSelector((s) => isUiVisible(s, 'showTranslateAction'))
+	const visible = useStatusSelector((s) => managedRoutesAvailable(s) && isUiVisible(s, 'showTranslateAction'))
 	const [state, setState] = useState<ActionState>(() => actionStateOf(key))
 
 	// Live updates: whoever owns the in-flight request, every mounted instance —

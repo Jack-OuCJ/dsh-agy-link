@@ -26,6 +26,7 @@ import type { AcpProcess } from './client.ts'
 import type { AcpSessionPool } from './pool.ts'
 import type { acpPromptResultToAgyEvent } from './protocol.ts'
 import { firstLine } from './turn-format.ts'
+import { isOfficialAuthError } from './auth-heal.ts'
 
 export { extractAgyFailureBanner, failureBannerAfter, isAgyFailureBanner, isTransientUpstreamBanner, sleepWithAbort, TrailingBannerTracker }
 
@@ -137,7 +138,9 @@ export async function recoverAcpPromptResult(opts: {
   const readFlags = () => (typeof opts.flags === 'function' ? opts.flags() : opts.flags)
   let resEv = opts.initialResEv
   let selfHealed = false
-  if (opts.canRetryTurn() && shouldSelfHealAcpResult(resEv, readFlags())) {
+  const official = opts.input.cfg?.runtimeMode === 'official_native'
+  const signInRequired = () => official && isOfficialAuthError(extractTrailingAcpBanner(opts.banners.current, resEv) ?? '')
+  if (opts.canRetryTurn() && !signInRequired() && shouldSelfHealAcpResult(resEv, readFlags())) {
     selfHealed = true
     opts.deps.log?.(`acp self-heal: retrying empty/invalid model output on same session ${opts.sid}`)
     resEv = await opts.nudgeAndRefresh()
@@ -148,6 +151,7 @@ export async function recoverAcpPromptResult(opts: {
     transientRetries < MAX_ACP_MID_TURN_TRANSIENT_RETRIES &&
     readFlags().sawRealOutput &&
     danglingBanner !== null &&
+    !signInRequired() &&
     isTransientUpstreamBanner(danglingBanner) &&
     opts.canRetryTurn()
   ) {
@@ -435,6 +439,7 @@ function isTurnPoisoned(proc: AcpProcess, sid: string, res: AcpPromptOutcome): b
 
 
 function shouldRetryEmptyAcpOnCli(input: AttemptInput, result: AcpPromptOutcome): boolean {
+  if (input.cfg.runtimeMode === 'official_native') return false
   const failure = result.failure
   return (
     failure !== null &&

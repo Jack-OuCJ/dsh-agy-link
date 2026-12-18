@@ -13,7 +13,7 @@ import { useConfig } from '../hooks/useConfig.ts';
 import { agyIcon, uiIcon } from '../icons.ts';
 import { h, useEffect, useMemo, useRef, useState } from '../react.ts';
 import { acquireOverlaySuspend, isScrollActive } from '../scroll-guard.ts';
-import { useAgyStatus } from '../status.ts';
+import { managedRoutesAvailable, useAgyStatus } from '../status.ts';
 import { S } from '../styles.ts';
 import { Button } from '../ui/Button.ts';
 import { Spinner } from '../ui/Spinner.ts';
@@ -22,6 +22,7 @@ import type { GeminiKeySavePayload } from '../../common/routing-types.ts';
 import { renderConsoleTabContent, type ConsoleTabId } from './ConsoleTabs.ts';
 import { AddGeminiKeyForm } from './GeminiKeyCard.ts';
 import { IMAGE_CLI_SAMPLE } from './ImageSettingsRows.ts';
+import { renderRuntimeModeRow } from './RuntimeModeRow.ts';
 
 let rememberedConsoleTab: ConsoleTabId = 'accounts';
 
@@ -118,13 +119,15 @@ export function createSettingsSection(
 		// Cooldown expiry and quota countdowns are Date.now()-derived while the
 		// payload itself does NOT change when they lapse — tick every 30s (skipped mid-scroll).
 		const [, setTimeTick] = useState(0);
+		const managed = managedRoutesAvailable(status);
 		useEffect(() => {
+			if (!managed) return;
 			const timer = setInterval(() => {
 				if (!isScrollActive()) setTimeTick((n) => n + 1);
 			}, 30_000);
 			(timer as unknown as { unref?: () => void })?.unref?.();
 			return () => clearInterval(timer);
-		}, []);
+		}, [managed]);
 
 		const hiddenModelSet = useMemo(() => new Set(status?.hiddenModels ?? []), [status?.hiddenModels]);
 		const selectedModelSet = useMemo(() => new Set(status?.selectedModels ?? []), [status?.selectedModels]);
@@ -168,6 +171,7 @@ export function createSettingsSection(
 		return h('div', { className: consoleClassName, style: S.container },
 			_props?.isModal === true ? null : renderHeader(t, health),
 			h(Toast, { toast, onClose: clearToast, t }),
+			renderRuntimeModeRow({ t, status, loadingAction, setCfg: config.setCfg }),
 			renderConsoleTabContent({
 				t, activeTab, onSelectTab: selectTab, status, pool, accounts,
 				accountModels: status.accountModels, catalogModels,
@@ -195,7 +199,7 @@ export function createSettingsSection(
 }
 
 function renderHeader(t: Translator, health: ConsoleHealth): unknown {
-	const badgeLabel = health.isReady
+	const badgeLabel = health.state === 'native' ? t('runtime.native') : health.isReady
 		? t('status.ready')
 		: (health.state === 'warn' ? t('status.cooldown') : t('status.needsAuth'));
 	return h('div', { style: S.headerCard },

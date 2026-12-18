@@ -27,6 +27,9 @@ export function conversationsDirCandidates(accountHome?: string): string[] {
   const push = (d: string) => { if (!dirs.includes(d)) dirs.push(d) }
   if (accountHome !== undefined && accountHome !== '') {
     push(join(accountHome, '.gemini', 'antigravity-cli', 'conversations'))
+    // Native runs explicitly pin the system HOME. Managed primary runs leave
+    // it undefined and retain legacy cross-account lookup and cache keys.
+    if (accountHome === homedir()) return dirs
   }
   const gch = process.env.GEMINI_CLI_HOME
   if (gch !== undefined && gch !== '') push(join(gch, 'antigravity-cli', 'conversations'))

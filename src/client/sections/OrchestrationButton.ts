@@ -12,7 +12,7 @@
 
 import { h } from '../react.ts'
 import { Button } from '../ui/Button.ts'
-import { isUiVisible, useAgyStatus } from '../status.ts'
+import { useAgyStatus } from '../status.ts'
 import { useOrchestration } from '../orchestration/data.ts'
 import { canOpenOrchestrationTab, openOrchestrationTab } from '../orchestration/tab.ts'
 
@@ -41,7 +41,7 @@ export function OrchestrationButton(props: OrchestrationButtonProps): unknown {
   // a 1.2s/5s `/orchestration` poll alive while the chip itself was hidden
   // (issue #269). `enabled` is a hook dependency, so flipping the toggle starts
   // or stops the loop without remounting.
-  const visible = isUiVisible(status, 'showOrchestration') && canOpenOrchestrationTab(status)
+  const visible = canOpenOrchestrationTab(status)
   const { snapshot, unavailable } = useOrchestration(sessionId, visible)
   if (!visible) return null
   const liveRunning = Math.max(0, Math.floor(props.liveRunning ?? 0))

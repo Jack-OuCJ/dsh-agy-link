@@ -135,6 +135,7 @@ export class AgyAdapter extends LlmAdapter {
    */
   private sharesSingleEgress(): boolean {
     const cfg = this.deps.getConfig()
+    if (cfg.runtimeMode === 'official_native') return true
     return routingPoolSharesSingleEgress({
       authMode: cfg.authMode,
       accounts: this.deps.pool?.getAccounts() ?? [],
@@ -153,6 +154,7 @@ export class AgyAdapter extends LlmAdapter {
   }
 
   private claimFailover(sessionKey: string, code: string | undefined): boolean {
+    if (this.deps.getConfig().runtimeMode === 'official_native') return false
     return this.failover.claim(sessionKey, code, {
       enabledAccounts: () => countRoutingSlots(this.deps.pool, this.deps.geminiKeys, this.deps.getConfig()),
       sharesSingleEgress: () => this.sharesSingleEgress(),

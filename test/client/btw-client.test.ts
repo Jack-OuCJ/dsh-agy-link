@@ -46,9 +46,11 @@ function findElements(node: unknown, pred: (el: ElementLike) => boolean, out: El
 }
 
 function loadClientForBtw(
-  fetchImpl?: (url: string, init?: unknown) => Promise<unknown>,
+  fetchBtw: (url: string, init?: unknown) => Promise<unknown>,
   opts?: { EventSource?: unknown },
 ) {
+  const fetch = (url: string, init?: unknown) => url.endsWith('/status')
+    ? Promise.resolve({ ok: true, status: 200, json: async () => ({ runtimeMode: 'managed' }) }) : fetchBtw(url, init)
   let loaded: { factory: (require: (id: string) => unknown) => unknown } | undefined
   const bodyChildren: Array<{ id?: string; textContent?: string; remove(): void }> = []
   const keyListeners = new Map<string, Set<(ev: unknown) => void>>()
@@ -97,10 +99,10 @@ function loadClientForBtw(
         document: fakeDocument,
         addEventListener: () => {},
         removeEventListener: () => {},
-        ...(fetchImpl === undefined ? {} : { fetch: fetchImpl }),
+        fetch,
       },
       document: fakeDocument,
-      ...(fetchImpl === undefined ? {} : { fetch: fetchImpl }),
+      fetch,
       MutationObserver: class { observe(): void {} disconnect(): void {} takeRecords(): unknown[] { return [] } },
       ...(opts?.EventSource === undefined ? {} : { EventSource: opts.EventSource }),
       setInterval: () => 0,
@@ -155,14 +157,12 @@ function loadClientForBtw(
       const out = (node.type as (p: Record<string, unknown> | null) => unknown)(node.props)
       return renderTree(out, `${keyPrefix}>fn`)
     }
-    return {
-      ...node,
-      children: node.children.map((c, i) => renderTree(c, `${keyPrefix}.${i}`)),
-    }
+    return { ...node, children: node.children.map((c, i) => renderTree(c, `${keyPrefix}.${i}`)) }
   }
 
   return {
-    plugin,
+    // The VM does not auto-render after a hook setter. Finish the /status handshake before mounting the dock.
+    async applyManaged(ctx: unknown) { plugin.apply(ctx); await new Promise<void>(resolve => setImmediate(resolve)) },
     fakeDocument,
     bodyChildren,
     keyListeners,
@@ -197,7 +197,7 @@ test('BtwDock renders streaming tools/markdown, suppresses chat command noise, h
     ],
   }
 
-  const { plugin, bodyChildren, keyListeners, effects, renderTree } = loadClientForBtw(async (url, init) => {
+  const { applyManaged, bodyChildren, keyListeners, effects, renderTree } = loadClientForBtw(async (url, init) => {
     const reqInit = (init ?? {}) as { method?: string; body?: string }
     if (reqInit.method === 'POST') {
       const body = JSON.parse(reqInit.body ?? '{}')
@@ -212,7 +212,7 @@ test('BtwDock renders streaming tools/markdown, suppresses chat command noise, h
   const disposers: Array<() => void> = []
   const listeners = new Map<string, (sid: unknown, name: unknown) => void>()
 
-  plugin.apply({
+  await applyManaged({
     locale: {
       addLanguage: () => () => {},
       register: () => () => {},
@@ -458,7 +458,7 @@ test('BtwDock recovers across server epoch reload, dismisses optimistically on f
   let dismissFails = false
   let cancelFails = false
 
-  const { plugin, flushEffects, renderTree } = loadClientForBtw(async (url, init) => {
+  const { applyManaged, flushEffects, renderTree } = loadClientForBtw(async (url, init) => {
     const method = (init as { method?: string } | undefined)?.method ?? 'GET'
     if (method === 'POST' && url.endsWith('/dismiss')) {
       if (dismissFails) return { ok: false, status: 500, async json() { return { ok: false, error: 'offline' } } }
@@ -477,7 +477,7 @@ test('BtwDock recovers across server epoch reload, dismisses optimistically on f
   const listeners = new Map<string, (sid: unknown, name: unknown) => void>()
   const disposers: Array<() => void> = []
 
-  plugin.apply({
+  await applyManaged({
     locale: { addLanguage: () => () => {}, register: () => () => {}, bind: () => (k: string) => k, subscribe: () => () => {} },
     effect: (cb: () => void | (() => void)) => { const off = cb(); if (typeof off === 'function') disposers.push(off) },
     on: (ev: string, fn: (sid: unknown, name: unknown) => void) => { listeners.set(ev, fn); return () => {} },
@@ -617,7 +617,7 @@ test('BtwDock renders multi-turn thread inline without paging and opens a blank 
     entries: [],
   }
 
-  const { plugin, renderTree } = loadClientForBtw(async (url, init) => {
+  const { applyManaged, renderTree } = loadClientForBtw(async (url, init) => {
     const reqInit = (init ?? {}) as { method?: string; body?: string }
     if (reqInit.method === 'POST') {
       posted.push({ url, body: JSON.parse(reqInit.body ?? '{}') as Record<string, unknown> })
@@ -629,7 +629,7 @@ test('BtwDock renders multi-turn thread inline without paging and opens a blank 
   const disposers: Array<() => void> = []
   const listeners = new Map<string, (sid: unknown, name: unknown) => void>()
 
-  plugin.apply({
+  await applyManaged({
     locale: { addLanguage: () => () => {}, register: () => () => {}, bind: () => (k: string) => k, subscribe: () => () => {} },
     effect: (cb: () => void | (() => void)) => { const off = cb(); if (typeof off === 'function') disposers.push(off) },
     on: (ev: string, fn: (sid: unknown, name: unknown) => void) => { listeners.set(ev, fn); return () => {} },

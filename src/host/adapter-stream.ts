@@ -2,6 +2,7 @@
 // continuation span resume, TAT rate-limit spacing, session steer/debounce
 // ownership, and AttemptDeps/AttemptInput assembly. Every function stays <= 120 lines.
 import { LlmError, type Message, type StreamChunk } from '@deepseek-ai/dsh-llm'
+import { homedir } from 'node:os'
 import type { AgyGenerateOptions, BridgeLease } from '../common/protocol.ts'
 import type { ManagedAccount, ModelFamily, RouteTier } from '../common/pool-types.ts'
 import { Err, type PluginConfig } from '../common/types.ts'
@@ -139,7 +140,8 @@ async function preemptLiveRun(opts: {
   const wasConsumable = liveRun.hasConsumableResult
   const sameTurnSteer = !wasConsumable && hasSameTurnUnresolvedFollowUp(opts.messages, binding)
   if (!liveRun.isSettled) {
-    const liveCid = (liveRun.accountHome ?? '') === (opts.account?.dir ?? '') ? liveRun.conversationId : null
+    const expectedHome = opts.cfg.runtimeMode === 'official_native' ? homedir() : (opts.account?.dir ?? '')
+    const liveCid = (liveRun.accountHome ?? '') === expectedHome ? liveRun.conversationId : null
     if (!wasConsumable && !sameTurnSteer) {
       if (liveCid !== null && binding === undefined && !opts.isAux && opts.plan.sessionAccountKey !== '') {
         binding = {

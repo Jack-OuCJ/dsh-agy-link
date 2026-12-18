@@ -6,6 +6,7 @@ import { base, getJson, postJson, win } from './api.ts'
 import { BTW_STYLE_ID, BtwCard, injectBtwStyles } from './btw-card.ts'
 import { translateOr } from './i18n-bridge.ts'
 import { h, useEffect, useState } from './react.ts'
+import { getStatusSnapshot, managedRoutesAvailable, useStatusSelector } from './status.ts'
 import type { ClientContextLike } from './translate-context.ts'
 import { agyModalStore } from './ui/Modal.ts'
 
@@ -171,7 +172,7 @@ function startPollFallback(sessionId: string, rec: SessionBtwRecord): void {
 }
 
 export async function refreshBtwState(sessionId: string): Promise<BtwSessionView | null> {
-  if (sessionId === '') return null
+  if (sessionId === '' || !managedRoutesAvailable(getStatusSnapshot())) return null
   const res = await getJson<{ ok?: boolean; state?: BtwSessionView }>(`${PLUGIN_BTW}/state?session=${encodeURIComponent(sessionId)}`)
   if (res?.ok && res.state) {
     publishBtwView(res.state)
@@ -250,7 +251,8 @@ function resolvePropSessionId(props?: Record<string, unknown>): string {
 }
 
 export function BtwDock(props?: Record<string, unknown>): unknown {
-  const sessionId = resolvePropSessionId(props)
+  const enabled = useStatusSelector(managedRoutesAvailable)
+  const sessionId = enabled ? resolvePropSessionId(props) : ''
   const t = props?.t as ((key: string, params?: Record<string, unknown>) => string) | undefined
   const [view, setView] = useState<BtwSessionView>(() => btwStateOf(sessionId))
 

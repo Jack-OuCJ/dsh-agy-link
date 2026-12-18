@@ -14,9 +14,11 @@ import {
 } from '../../../host/media-route.ts'
 import { brainDirCandidates } from '../../../runtime/agy/db/paths.ts'
 
+export type PreviewServices = Pick<HostServices, 'getConfig' | 'mediaDir' | 'activeCwds' | 'store' | 'connection' | 'hostDir'>
+
 let mermaidCache: { file: string; content: Buffer; etag: string } | null = null
 
-function handleMermaid(services: HostServices, req: unknown, res: unknown): void {
+function handleMermaid(services: PreviewServices, req: unknown, res: unknown): void {
   const { hostDir } = services
   const candidates = [
     join(hostDir, 'mermaid.min.js'),
@@ -56,7 +58,7 @@ function handleMermaid(services: HostServices, req: unknown, res: unknown): void
 }
 
 export function collectWorkspaceRoots(
-  services: HostServices,
+  services: PreviewServices,
   opts: { includeDownloadsAndTmp?: boolean; includePersistedCwds?: boolean } = {},
 ): string[] {
   const { getConfig, mediaDir, activeCwds, store } = services
@@ -113,7 +115,11 @@ export function collectWorkspaceRoots(
   }
 
   try {
-    for (const b of brainDirCandidates()) {
+    // The managed resolver enumerates all account homes, even without a binding.
+    const brainDirs = getConfig().runtimeMode === 'official_native'
+      ? [join(home, '.gemini', 'antigravity-cli', 'brain')]
+      : brainDirCandidates()
+    for (const b of brainDirs) {
       if (existsSync(b) && !roots.includes(b)) roots.push(b)
     }
   } catch {
@@ -123,7 +129,7 @@ export function collectWorkspaceRoots(
   return roots
 }
 
-function handleMedia(services: HostServices, req: unknown, res: unknown): void {
+function handleMedia(services: PreviewServices, req: unknown, res: unknown): void {
   const roots = collectWorkspaceRoots(services)
   const conn = services.connection?.()
   void handleMediaRequestAsync(req as HttpRequestLike, res as HttpResponseLike, {
@@ -158,10 +164,14 @@ function resolveAssetDir(currentDir: string): string {
   return join(currentDir, 'assets')
 }
 
-export function register(reg: RouteRegistrar, services: HostServices): void {
+export function registerPreview(reg: RouteRegistrar, services: PreviewServices): void {
   const assetDir = resolveAssetDir(services.hostDir)
   reg({ kind: 'exact', path: '/plugins/agy-link/mermaid.min.js', handler: (req, res) => handleMermaid(services, req, res) })
   reg({ kind: 'exact', path: '/plugins/agy-link/media', handler: (req, res) => handleMedia(services, req, res) })
-  reg({ kind: 'exact', path: '/plugins/agy-link/open', handler: (req, res) => handleOpen(services, req, res) })
   reg({ kind: 'prefix', path: '/plugins/agy-link/assets', handler: (req, res) => handleAssets(req, res, assetDir) })
+}
+
+export function register(reg: RouteRegistrar, services: HostServices): void {
+  registerPreview(reg, services)
+  reg({ kind: 'exact', path: '/plugins/agy-link/open', handler: (req, res) => handleOpen(services, req, res) })
 }

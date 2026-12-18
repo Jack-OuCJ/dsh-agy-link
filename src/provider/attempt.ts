@@ -10,6 +10,7 @@
 //
 // The async outcome closure lives in ./attempt-outcome.ts (it also drives the
 // credential-slot dispatch); the adapter calls runAgyAttempt from there.
+import { homedir } from 'node:os'
 import { bindingWatermarks } from './prompt-binding.ts'
 import { LlmError } from '@deepseek-ai/dsh-llm'
 import type { AcpAsyncHoldTiming, BackgroundTurnObserver } from '../common/background-types.ts'
@@ -359,12 +360,14 @@ export function createAttemptRecorder(
   isBackgroundAux = false,
 ): AttemptRecorder {
   const rec = deps.runs.create()
-  rec.accountHome = account && account.dir ? account.dir : undefined
+  const official = cfg.runtimeMode === 'official_native'
+  rec.accountHome = official ? homedir() : account?.dir || undefined
   rec.accountId = account?.id
   rec.family = quotaCtx?.family
   rec.routeTier = quotaCtx?.routeTier
   const conversationsDir = conversationsDirFor(rec.accountHome)
-  const before = snapshotConversations(conversationsDir)
+  // ACP supplies the exact SID. Never guess one from unrelated DB activity.
+  const before = official ? { dir: conversationsDir, files: new Map<string, number>() } : snapshotConversations(conversationsDir)
   const parser = new StreamJsonParser()
   deps.onParser?.(parser)
   const watchdog = createToolWatchdog(deps.log, cfg, isBackgroundAux ? { isBackgroundAux: true } : undefined)
@@ -452,7 +455,7 @@ export function createAttemptRecorder(
     stop: () => { watchdog.stop(); tracker?.stop() },
     quotaFailover: () => quotaCtrl?.failoverState() ?? null,
     cooledInLiveFamilies: () => quotaCtrl?.cooledFamilies() ?? new Set<ModelFamily>(),
-    conversationId: () => state.streamCid ?? resolveFallbackConversationId(before, conversationsDir, deps.log, loggedAmbiguousCid),
+    conversationId: () => state.streamCid ?? (official ? null : resolveFallbackConversationId(before, conversationsDir, deps.log, loggedAmbiguousCid)),
   }
   return state
 }
@@ -541,4 +544,3 @@ export function persistBindingOnResult(
     ...(resolvedCwd ? { cwd: resolvedCwd } : {}),
   })
 }
-

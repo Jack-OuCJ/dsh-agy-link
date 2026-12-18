@@ -420,6 +420,22 @@ export function renderConsoleTabContent(p: ConsoleTabsProps): unknown {
 	const visibleCatalog = showOrch
 		? p.catalogModels
 		: p.catalogModels.filter((m) => !isOrchestratorModel(m.id));
+	if (p.status.runtimeMode === 'official_native') {
+		const { t, status, loadingAction, setCfg, hiddenModelSet, selectedModelSet, setSelectedModels, setHiddenModels } = p;
+		const controls = { t, status, loadingAction, setCfg };
+		return h('div', { style: { display: 'flex', flexDirection: 'column', gap: '10px' } },
+			sectionCard('execution', t('section.execution'), [
+				h(RuntimeControlsSection, controls),
+				renderHeaderBadgeRow(controls),
+				renderBoolConfigRow({ ...controls, title: t('config.nativeSubagents'), desc: t('runtime.subagentsDesc'),
+					cfgKey: 'nativeSubagents', value: status.nativeSubagents !== false }),
+			]),
+			visibleCatalog.length ? sectionCard('model-catalog', t('section.modelCatalog'), [
+				h(ModelsPanel, { t, catalogModels: visibleCatalog, hiddenModelSet, selectedModelSet, loadingAction, setSelectedModels, setHiddenModels }),
+				renderDefaultEffortRow(p, visibleCatalog),
+			]) : null,
+		);
+	}
 	const visible = visibleModelCount(visibleCatalog, p.hiddenModelSet, p.selectedModelSet);
 	const bar = renderConsoleTabBar({
 		t: p.t,

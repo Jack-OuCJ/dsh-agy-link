@@ -4,7 +4,12 @@
 // invalidated the moment the host itself writes the overrides file.
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { readFileSync } from 'node:fs'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import type { Context } from '@deepseek-ai/cordis'
+import { sandboxEnv } from '../helpers/sandbox-env.ts'
+import { createCoreHostHelpers } from '../../src/host/services.ts'
 import { CONFIG_CACHE_TTL_MS, createCachedConfigResolver } from '../../src/host/config-cache.ts'
 
 test('#229 repeated getConfig calls inside the TTL resolve once; the TTL re-resolves', () => {
@@ -38,8 +43,18 @@ test('#229 invalidate() makes the very next read see the new value (the host wri
   assert.equal(getConfig(), 'after', 'invalidate is idempotent')
 })
 
-test('#229 the host wires the cache and invalidates it inside setOverride', () => {
-  const src = readFileSync(new URL('../../src/host/services.ts', import.meta.url), 'utf8')
-  assert.match(src, /const getConfig = createCachedConfigResolver\(\(\): PluginConfig => resolveConfig\(entryConfig\)\)/)
-  assert.match(src, /writeFileAtomicSync\(file, JSON\.stringify\(current, null, 2\)\); getConfig\.invalidate\(\)/)
+test('#229 the host wires the cache and invalidates it inside setOverride', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'agy-config-cache-'))
+  const restore = sandboxEnv(dir)
+  t.after(() => { restore(); rmSync(dir, { recursive: true, force: true }) })
+  const host = createCoreHostHelpers({} as Context, {}, () => {})
+  const before = host.getConfig()
+  host.getPendingRuntimeMode()
+  assert.equal(host.getConfig(), before)
+  assert.equal(host.getConfig.resolutions(), 1)
+  host.setOverride('runtimeMode', 'official_native')
+  assert.notEqual(host.getConfig(), before)
+  assert.equal(host.getConfig.resolutions(), 2)
+  assert.equal(host.getConfig().runtimeMode, 'managed')
+  assert.equal(host.getPendingRuntimeMode(), process.env.DSH_AGY_RUNTIME_MODE === 'managed' ? undefined : 'official_native')
 })

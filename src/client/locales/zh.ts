@@ -1,5 +1,14 @@
 /** Simplified Chinese is preserved as the original UI language and key source. */
 export const zh = {
+  'runtime.missingCli': '未找到 agy。请安装官方 CLI，确保 DSH 能从 PATH 找到 agy，然后重启 DSH。',
+  'runtime.disabled': 'Antigravity 已停用。请在插件配置中将 enabled 设为 true，然后重启 DSH。',
+  'runtime.discoveryFailed': '未能读取模型列表。请检查 agy 的登录状态和网络连接，然后重启 DSH。',
+  'runtime.subagentsDesc': '允许 agy 调用内置的子代理和浏览器子代理工具。',
+  'runtime.label': '运行模式', 'runtime.managed': '账号管理', 'runtime.native': '官方直连',
+  'runtime.hint': '切换模式需重启 DSH。官方直连使用本机 agy 的登录状态，不由插件管理账号或切号。',
+  'runtime.pending': '当前：{current}。重启 DSH 后切换到「{target}」。',
+  'runtime.locked': '环境变量 DSH_AGY_RUNTIME_MODE 已锁定运行模式。',
+  'runtime.login': '请在运行 DSH 的电脑上，以同一系统用户打开终端，运行 agy acp --login 并按提示登录。',
   'section.label': 'Antigravity',
   'code.title': '代码', 'code.inspect': '检查',
   'tv.command': '命令', 'tv.write': '写入', 'tv.edit': '编辑', 'tv.read': '读取', 'tv.search': '搜索', 'tv.webSearch': '网页搜索', 'tv.list': '列表', 'tv.delete': '删除', 'tv.tool': '工具',

@@ -142,6 +142,9 @@ function handleStatus(services: HostServices, req: unknown, res: unknown): void 
         const activeKeySummary = geminiKeyPool.keys.find((k) => k.id === (geminiKeyPool.activeKeyId ?? geminiKeyPool.resolvedActiveKeyId)) ?? geminiKeyPool.keys[0]
         sendJsonWithEtag(req, res as RawRes, 200, {
           plugin: 'dsh-agy-link',
+          runtimeMode: cfg.runtimeMode ?? 'managed',
+          pendingRuntimeMode: services.getPendingRuntimeMode?.(),
+          runtimeModeLocked: services.runtimeModeLocked,
           bin: bin(),
           version: versionCache,
           dormantReason,

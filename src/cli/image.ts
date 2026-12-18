@@ -353,6 +353,12 @@ export async function runImageCli(argv: readonly string[], io: Partial<ImageCliI
     return 0
   }
 
+  if (resolveConfig(undefined).runtimeMode === 'official_native') {
+    const error = 'dsh-agy-image is disabled in official_native mode. Use the official Antigravity CLI.'
+    if (args.json) write(JSON.stringify({ ok: false, code: 'AGY_UNSUPPORTED', error }) + '\n')
+    else writeErr(error + '\n')
+    return 1
+  }
   const service = io.createService !== undefined
     ? io.createService(args, req)
     : createDefaultImageService(args, req, writeErr)

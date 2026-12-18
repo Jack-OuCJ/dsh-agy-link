@@ -2,7 +2,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { join } from 'node:path'
 import { writeFileAtomicSync } from '../common/atomic-write.ts'
-import { dshHome, overridesPath, readOverrides, resolveConfig, stateDir } from '../common/config.ts'
+import { dshHome, overridesPath, readOverrides, requestedRuntimeMode, resolveConfig, stateDir } from '../common/config.ts'
 import { RoutingChangeBus } from '../common/routing-bus.ts'
 import { Semaphore } from '../common/semaphore.ts'
 import { geminiKeyAccountId, isGeminiKeyAccountId, type ManagedAccount } from '../common/pool-types.ts'
@@ -12,6 +12,7 @@ import { BackgroundWakeWatcher } from '../features/background/watcher.ts'
 import { EcosystemService } from '../features/ecosystem/index.ts'
 import { AccountQuotaRefresher } from '../features/quota/freshness.ts'
 import { supportsSshIsolation } from '../runtime/agy/env.ts'
+import { officialAgyEnv } from '../runtime/agy/official-env.ts'
 import { buildAgyEnv, setGeminiApiKeyReader, setGeminiKeyCredentialsReader } from '../runtime/net/account-env.ts'
 import type { AgyAdapter } from './adapter.ts'
 import { AuthHelper } from './auth.ts'
@@ -70,7 +71,7 @@ type SessionLike = {
   header?: { cwd?: string }
 }
 
-function createCoreHostHelpers(ctx: Context, entryConfig: Record<string, unknown>, onVersionChanged: () => void) {
+export function createCoreHostHelpers(ctx: Context, entryConfig: Record<string, unknown>, onVersionChanged: () => void, mode: PluginConfig['runtimeMode'] = 'managed') {
   const tag = '[dsh-agy-link] '
   const log = (msg: string, level: 'info' | 'warn' = 'info') => {
     const logger = (ctx as unknown as { logger?: Partial<Record<'info' | 'warn', (m: string) => void>> }).logger
@@ -84,7 +85,34 @@ function createCoreHostHelpers(ctx: Context, entryConfig: Record<string, unknown
     lastRun: null as LastRunTelemetry | null,
     lastParser: new StreamJsonParser(),
   }
-  const getConfig = createCachedConfigResolver((): PluginConfig => resolveConfig(entryConfig))
+  // A reload of the override file must never replace only half of the service graph.
+  let pending: PluginConfig['runtimeMode'] | undefined
+  const getConfig = createCachedConfigResolver(() => {
+    const overrides = readOverrides()
+    const requested = requestedRuntimeMode(entryConfig, process.env, overrides)
+    pending = requested === mode ? undefined : requested
+    return resolveConfig(entryConfig, process.env, overrides, mode)
+  })
+  const runtimeModeLocked = Boolean(process.env.DSH_AGY_RUNTIME_MODE)
+  const getPendingRuntimeMode = () => {
+    getConfig()
+    return pending
+  }
+  const setOverride = (key: string, value: unknown): void => {
+    state.binCache = undefined
+    const file = overridesPath()
+    try {
+      const current = readOverrides(file)
+      if (key in current && JSON.stringify(current[key]) === JSON.stringify(value)) return
+      current[key] = value
+      writeFileAtomicSync(file, JSON.stringify(current, null, 2))
+      getConfig.invalidate()
+    } catch (e) {
+      log('failed to persist override: ' + String(e))
+      // Keep legacy managed writes best-effort, but never silently lose the boundary.
+      if (key === 'runtimeMode' || mode === 'official_native') throw new Error('Could not persist runtime-overrides.json')
+    }
+  }
   const notifyPicker = (): void => {
     try { ;(ctx.emit as (event: string, ...args: unknown[]) => void)('llm/models-updated', PROVIDER_ID) } catch { /* host optional */ }
     try { ctx.emit('llm/adapters-updated') } catch { /* host optional */ }
@@ -92,7 +120,7 @@ function createCoreHostHelpers(ctx: Context, entryConfig: Record<string, unknown
   const bin = (): string | null => {
     if (state.binCache === undefined || state.binCache === null) {
       state.binCache = resolveAgyBin(getConfig())
-      if (state.binCache === null) {
+      if (state.binCache === null && mode === 'managed') {
         // agy's own updater can rename the running exe away and fail to swap
         // the staged build back in (see self-heal.ts). Restore the newest
         // backup that proves it runs before giving up with AGY_NOT_INSTALLED.
@@ -123,12 +151,13 @@ function createCoreHostHelpers(ctx: Context, entryConfig: Record<string, unknown
     versionProbe ??= resolveVersionWithCache({
       bin: b,
       cacheFile: join(stateDir(), 'agy-version-cache.json'),
-      probe: async () => parseVersion((await probeProcess(b, ['--version'], 10_000, undefined, undefined, getConfig().suppressAgyAutoUpdate)).stdout),
+      probe: async () => parseVersion((await probeProcess(b, ['--version'], 10_000, undefined,
+        mode === 'official_native' ? officialAgyEnv() : undefined, getConfig().suppressAgyAutoUpdate)).stdout),
     }).then((parsed) => {
         const previous = state.versionCache
         state.versionCache = parsed
         if (parsed) {
-          setRuntimeAgyVersion(parsed)
+          if (mode === 'managed') setRuntimeAgyVersion(parsed)
           if (previous !== parsed) onVersionChanged()
         }
         return parsed
@@ -136,7 +165,13 @@ function createCoreHostHelpers(ctx: Context, entryConfig: Record<string, unknown
       .finally(() => { versionProbe = null })
     return versionProbe
   }
-  return { log, state, getConfig, notifyPicker, bin, version, status, resolveVersion }
+  return { log, state, getConfig, notifyPicker, bin, version, status, resolveVersion, setOverride, getPendingRuntimeMode, runtimeModeLocked }
+}
+
+export function sessionRecordsForHost(ctx: Context, log: (msg: string, level?: 'info' | 'warn') => void) {
+  const sessionsSvc = () => optionalService<{ get(id: unknown): SessionLike | undefined }>(ctx, 'sessions')
+  const records = createSessionRecords({ session: (id) => sessionsSvc()?.get(id), log })
+  return { sessionsSvc, ...records }
 }
 
 function wirePoolAndAccountRuntime(opts: {
@@ -186,8 +221,7 @@ function wirePoolAndAccountRuntime(opts: {
     { cacheFile: join(stateDir(), 'model-catalog.json'), agyVersion: version },
   )
   pool.setCatalog(catalog)
-  const sessionsSvc = () => optionalService<{ get(id: unknown): SessionLike | undefined }>(ctx, 'sessions')
-  const { appendRecordTo, appendPluginRecordTo, appendAcpNotice } = createSessionRecords({ session: (id) => sessionsSvc()?.get(id), log })
+  const { sessionsSvc, appendRecordTo, appendPluginRecordTo, appendAcpNotice } = sessionRecordsForHost(ctx, log)
   const bridgeState: BridgeRegistryState = { bridge: null, restores: [], log }
   const askBridgeState: AskHooksRegistryState = { server: null, restores: [] }
   const ecosystem = new EcosystemService({ pool, getConfig, log })
@@ -223,12 +257,31 @@ function wirePoolAndAccountRuntime(opts: {
   }
 }
 
+export function createBackgroundWatcher(
+  ctx: Context, getConfig: () => PluginConfig, log: (msg: string, level?: 'info' | 'warn') => void,
+  adapter: () => AgyAdapter | null, acpPool: AcpSessionPool,
+  appendPluginRecordTo: ReturnType<typeof sessionRecordsForHost>['appendPluginRecordTo'],
+) {
+  return new BackgroundWakeWatcher({
+    getConfig, log, getActiveRun: (sessionId) => adapter()?.getActiveRun(sessionId),
+    retainAcpSession: (sid, sessionKey) => acpPool.retainSession(sid, sessionKey),
+    hasActiveAcpWork: (sessionId) => acpPool.hasActiveWorkForSession(sessionId),
+    isArchived: (sid: string) => isSessionArchivedInCtx(ctx, sid),
+    resolveAgent: (sessionId) => resolveBackgroundAgentInCtx(ctx, sessionId, log),
+    presentAcpReport: async (sessionId, text) => {
+      const seq = await appendPluginRecordTo(sessionId, ACP_REPORT_RECORD_TYPE, { text, at: Date.now() })
+      return seq === null ? false : seq
+    },
+    hasArmedGoal: (sessionId) => resolveSessionGoal(ctx, sessionId) != null,
+  })
+}
+
 export function createHostServices(ctx: Context, entryConfig: Record<string, unknown> = {}) {
-  const { log, state, getConfig, notifyPicker, bin, version, status, resolveVersion } = createCoreHostHelpers(ctx, entryConfig, () => {
+  const { log, state, getConfig, notifyPicker, bin, version, status, resolveVersion, setOverride, getPendingRuntimeMode, runtimeModeLocked } = createCoreHostHelpers(ctx, entryConfig, () => {
     core.bridgeState.bridge?.noteToolsChanged()
   })
   const core = wirePoolAndAccountRuntime({ ctx, getConfig, bin, version, log, notifyPicker })
-  const { store, routingBus, pool, geminiKeys, quota, catalog, sessionsSvc, appendRecordTo, appendPluginRecordTo, appendAcpNotice, bridgeState, askBridgeState, ecosystem, acpPool, poolAuth, isArchived } = core
+  const { store, routingBus, pool, geminiKeys, quota, catalog, sessionsSvc, appendRecordTo, appendPluginRecordTo, appendAcpNotice, bridgeState, askBridgeState, ecosystem, acpPool, poolAuth } = core
 
   let adapterRef: AgyAdapter | null = null
   const quotaRefresher = new AccountQuotaRefresher(
@@ -277,18 +330,7 @@ export function createHostServices(ctx: Context, entryConfig: Record<string, unk
   const webServerPort: { current?: number } = {}
   const auth = new AuthHelper(bin, () => getConfig().suppressAgyAutoUpdate)
   const forcedPlan = createForcedPlanGuard()
-  const backgroundWakeup = new BackgroundWakeWatcher({
-    getConfig, log, getActiveRun: (sessionId) => adapterRef?.getActiveRun(sessionId),
-    retainAcpSession: (sid, sessionKey) => acpPool.retainSession(sid, sessionKey),
-    hasActiveAcpWork: (sessionId) => acpPool.hasActiveWorkForSession(sessionId),
-    isArchived,
-    resolveAgent: (sessionId) => resolveBackgroundAgentInCtx(ctx, sessionId, log),
-    presentAcpReport: async (sessionId, text) => {
-      const seq = await appendPluginRecordTo(sessionId, ACP_REPORT_RECORD_TYPE, { text, at: Date.now() })
-      return seq === null ? false : seq
-    },
-    hasArmedGoal: (sessionId) => resolveSessionGoal(ctx, sessionId) != null,
-  })
+  const backgroundWakeup = createBackgroundWatcher(ctx, getConfig, log, () => adapterRef, acpPool, appendPluginRecordTo)
   let mirrorToolCheck: ((sessionId?: string) => boolean) | undefined = undefined
   const adapter = createAgyAdapterForHost({
     ctx, getConfig, bin, version, resolveVersion, log, catalog, store, pool, geminiKeys, routingBus,
@@ -304,15 +346,8 @@ export function createHostServices(ctx: Context, entryConfig: Record<string, unk
     effortUnsupported: () => effortStore.read(), rememberEffortUnsupported: rememberEffortGuarded,
     sessionsSvc, sessionAuto, sessionWorkspace, appendRecordTo,
   })
-  const setOverride = (key: string, value: unknown): void => {
-    state.binCache = undefined
-    const file = overridesPath()
-    const current = readOverrides(file)
-    if (key in current && JSON.stringify(current[key]) === JSON.stringify(value)) return
-    current[key] = value
-    try { writeFileAtomicSync(file, JSON.stringify(current, null, 2)); getConfig.invalidate() } catch (e) { log('failed to persist override: ' + String(e)) }
-  }
   return {
+    getPendingRuntimeMode, runtimeModeLocked,
     getConfig, log, notifyPicker, bin, version, resolveVersion, status, store, pool, geminiKeys, routingBus,
     quota, quotaRefresher, warmup, semaphore, catalog, auth, poolAuth, runs, adapter, acpPool, backgroundWakeup,
     ecosystem, imageService: aux.imageService, translation: aux.translation, translationWorkers: aux.translationWorkers,

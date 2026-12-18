@@ -4,6 +4,8 @@
 // no overlap guard, and let a slow stale response overwrite a newer one.
 
 import type { AccountPoolData } from '../common/pool-types.ts';
+import type { RuntimeMode } from '../common/types/config.ts';
+import { setToolSeatsEnabled } from './orchestration/seats.ts';
 import type { AuthMode, GeminiKeyPoolView, PoolFallbackOrder, PoolSelectionPolicy } from '../common/routing-types.ts';
 import type { WarmupStatusSnapshot } from '../common/warmup-types.ts';
 import { base, win, timedSignal, STATUS_TIMEOUT_MS } from './api.ts';
@@ -20,6 +22,10 @@ export interface CatalogModelView {
 }
 
 export interface StatusPayload {
+	runtimeMode?: RuntimeMode;
+	pendingRuntimeMode?: RuntimeMode;
+	runtimeModeLocked?: boolean;
+	nativeDiscoveryFailed?: boolean;
 	bin?: string | null;
 	version?: string | null;
 	dormantReason?: string | null;
@@ -168,6 +174,11 @@ function loadInitialStatusCache(): StatusPayload | null {
 
 // Module-level cache for instant remount rendering (preloaded from localStorage for zero-flicker startup)
 let statusCache: StatusPayload | null = loadInitialStatusCache();
+// A restart can change the mode. Never authorize managed requests from disk.
+let awaitingHost = false;
+export function managedRoutesAvailable(status: StatusPayload | null): boolean {
+	return !awaitingHost && status?.runtimeMode !== 'official_native';
+}
 setBuiltInMediaPreviewOnly(statusCache?.builtInMediaPreviewOnly === true);
 setEnhanceMediaLinks(statusCache?.enhanceMediaLinks !== false);
 let lastEtag: string | null = null;
@@ -291,6 +302,7 @@ export function isUiVisible(
 	status: StatusPayload | null | undefined,
 	key: 'showHeaderBadge' | 'showTranslateAction' | 'showOrchestration' | 'nativeSubagents',
 ): boolean {
+	if (status?.runtimeMode === 'official_native' && (key === 'showTranslateAction' || key === 'showOrchestration')) return false;
 	return status?.[key] !== false
 }
 
@@ -336,6 +348,8 @@ function publishStatus(st: StatusPayload, etag: string | null = null, preSeriali
 	const comparable = preSerializedComparable ?? comparableStatusJson(st);
 	const persistable = comparable ?? safeStringify(st);
 	statusCache = st;
+	awaitingHost = false;
+	setToolSeatsEnabled(managedRoutesAvailable(st) && isUiVisible(st, 'showOrchestration'));
 	lastPublishedEtag = etag;
 	lastPublishedJson = comparable;
 	setBuiltInMediaPreviewOnly(st.builtInMediaPreviewOnly === true);
@@ -376,7 +390,7 @@ async function statusPollTick(force = false): Promise<void> {
 				lastPublishedEtag = res.etag;
 				return;
 			}
-		} else if (isStatusEqual(statusCache, res.data)) {
+		} else if (!awaitingHost && isStatusEqual(statusCache, res.data)) {
 			lastPublishedEtag = res.etag;
 			return;
 		}
@@ -399,6 +413,15 @@ function attachVisibilityWake(): void {
 		doc?.removeEventListener?.('visibilitychange', onWake);
 		w.removeEventListener?.('focus', onWake);
 	};
+}
+
+export function startStatusPolling(): void {
+	awaitingHost = true;
+	// The first live response must unlock consumers even when it matches the cache.
+	lastEtag = lastPublishedEtag = lastPublishedJson = null;
+	setToolSeatsEnabled(false);
+	setBuiltInMediaPreviewOnly(true);
+	ensureStatusPolling();
 }
 
 export function ensureStatusPolling(): void {
@@ -430,6 +453,7 @@ export function stopStatusPollingIfIdle(): void {
 
 /** Stop the shared poll loop (plugin teardown / reload). */
 export function disposeStatusPolling(): void {
+	statusFetchSeq++;
 	if (statusPollTimer !== null) {
 		clearInterval(statusPollTimer);
 		statusPollTimer = null;
@@ -452,9 +476,10 @@ export function disposeStatusPolling(): void {
  * its loading state).
  */
 export function useAgyStatus(): { status: StatusPayload | null; refresh: () => Promise<void> } {
-	const [status, setStatus] = useState<StatusPayload | null>(statusCache);
+	const [status, setStatus] = useState<StatusPayload | null>(awaitingHost ? null : statusCache);
 	useEffect(() => {
 		statusListeners.add(setStatus);
+		if (!awaitingHost && statusCache !== null) setStatus(statusCache);
 		ensureStatusPolling();
 		return () => {
 			statusListeners.delete(setStatus);
@@ -479,6 +504,7 @@ export function useStatusSelector<T>(selector: (status: StatusPayload | null) =>
 			setSelected((prev) => (Object.is(prev, computed) ? prev : computed));
 		};
 		statusListeners.add(listener);
+		if (!awaitingHost && statusCache !== null) listener(statusCache);
 		ensureStatusPolling();
 		return () => {
 			statusListeners.delete(listener);

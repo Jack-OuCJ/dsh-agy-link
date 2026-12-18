@@ -38,6 +38,7 @@ import { optionalService } from './optional-service.ts'
 import type { QuotaPollerHandle } from './quota-poller.ts'
 import { compareVersions, isolatedHomeEnv, MIN_AGY_VERSION } from './runner.ts'
 import type { HostServices } from './services.ts'
+import type { NativeHostServices } from './native-services.ts'
 import { tslCommandDefinition } from './tsl-command.ts'
 
 const BOOT_PROBE_DELAY_MS = 0
@@ -192,8 +193,8 @@ export function resolveAgentsSvcFromCtx(ctx: Context): { get(id: unknown): unkno
 }
 
 /** Register reactive `tools` sub-fiber (`agy_ask`, `agy_image`, `agy_tool` mirror, pre-execute allow). */
-export function mountHostTools(ctx: Context, services: HostServices, isDisposing: () => boolean) {
-  const { getConfig, bin, version, pool, catalog, imageService, runs, log, readEffortUnsupported, rememberEffortUnsupported } = services
+export function mountHostTools(ctx: Context, services: HostServices | NativeHostServices, isDisposing: () => boolean) {
+  const { getConfig, bin, version, catalog, runs, log, readEffortUnsupported } = services
   const toolsSvcRef: { current: { register: (t: unknown) => unknown; get?: (name: string, scope?: unknown) => unknown } | null } = { current: null }
   const askToolDispose = { current: null as null | (() => void) }
   const imageToolDispose = { current: null as null | (() => void) }
@@ -214,6 +215,8 @@ export function mountHostTools(ctx: Context, services: HostServices, isDisposing
   })
 
   const syncAskTool = (): void => {
+    if (!('pool' in services)) return
+    const { pool, rememberEffortUnsupported } = services
     const want = getConfig().askTool && bin() !== null
     if (want && askToolDispose.current === null && toolsSvcRef.current) {
       const reg = toolsSvcRef.current.register(
@@ -231,6 +234,8 @@ export function mountHostTools(ctx: Context, services: HostServices, isDisposing
     }
   }
   const syncImageTool = (): void => {
+    if (!('imageService' in services)) return
+    const { imageService } = services
     const want = getConfig().enabled && getConfig().imageTool && bin() !== null
     if (want && imageToolDispose.current === null && toolsSvcRef.current) {
       const reg = toolsSvcRef.current.register(defineAgyImageTool({ imageService: () => imageService, log })) as unknown as () => void
@@ -317,22 +322,25 @@ export function mountBackgroundSchedulers(ctx: Context, services: HostServices, 
 /** Mount the MCP bridge & ask_user_question bridge controller. */
 export function mountMcpBridgeController(
   ctx: Context,
-  services: HostServices,
+  services: HostServices | NativeHostServices,
   bridgeScriptPath: string,
   isDisposed: () => boolean,
 ) {
-  const { getConfig, log, pool, adapter, bridgeState } = services
+  const { getConfig, log, adapter, bridgeState } = services
   let bridgeStarting = false
-  const accountDirs = () => pool.getAccounts().flatMap((acc) => (acc.dir ? [acc.dir] : []))
+  const accountDirs = () => 'pool' in services ? services.pool.getAccounts().flatMap((acc) => (acc.dir ? [acc.dir] : [])) : []
   const resolveSessionAgent = (id: string) => resolveAgentsSvcFromCtx(ctx)?.get(id)
-  const askBridge = mountAskQuestionBridge(ctx, {
+  // Only print-mode needs a global PostToolUse hook. Native questions travel over MCP.
+  const native = getConfig().runtimeMode === 'official_native'
+  const askBridge = native ? { sync() {} } : mountAskQuestionBridge(ctx, {
     bridgeScript: bridgeScriptPath, askState: services.askBridgeState, getConfig, accountDirs,
     resolveAgent: resolveSessionAgent, activeRun: (id) => adapter.activeRun(id), log,
   })
   const registryTargets = (cfg: ReturnType<typeof getConfig>): string[] =>
-    mcpRegistryTargets(cfg, accountDirs(), isolatedHomeEnv, process.cwd())
+    native ? [] : mcpRegistryTargets(cfg, accountDirs(), isolatedHomeEnv, process.cwd())
 
   const applyStandaloneDoctor = () => {
+    if (native) return
     const cur = getConfig()
     const curWant = cur.mcpBridge && cur.enabled
     syncStandaloneSchemaDoctor(bridgeState, !curWant && cur.enabled ? registryTargets(cur) : [], {
@@ -370,6 +378,7 @@ export function mountMcpBridgeController(
           return
         }
         bridgeState.bridge = bridge
+        if (native) { log('official ACP session bridge ready'); return }
         const uniqueTargets = registryTargets(current)
         const cacheTargets = [...uniqueTargets, agyMcpConfigPath(), ...accountDirs().map(dir => agyMcpConfigPath('', isolatedHomeEnv(dir)))]
         void pruneStaleBridgeToolStateCaches(cacheTargets, bridge.port, log).catch(() => {})
@@ -413,7 +422,7 @@ export function mountMcpBridgeController(
   return { syncMcpBridge, askBridge }
 }
 
-export function createAdapterSync(ctx: Context, services: HostServices): () => void {
+export function createAdapterSync(ctx: Context, services: Pick<HostServices, 'getConfig' | 'log' | 'adapter'>): () => void {
   const { getConfig, log, adapter } = services
   let adapterHandle: { replace?: (providers: string[]) => void; dispose?: () => void } | null = null
   return () => {

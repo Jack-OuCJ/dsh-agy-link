@@ -6,7 +6,7 @@ import type { ManagedAccount } from '../common/pool-types.ts';
 import type { GeminiKeySummary } from '../common/routing-types.ts';
 import type { StatusPayload } from './status.ts';
 
-export type ConsoleHealthState = 'loading' | 'ready' | 'warn' | 'error' | 'needsAuth';
+export type ConsoleHealthState = 'loading' | 'ready' | 'warn' | 'error' | 'needsAuth' | 'native';
 
 export interface ConsoleHealth {
 	state: ConsoleHealthState;
@@ -37,6 +37,10 @@ function hasHealthyFallbackKey(status: StatusPayload, now: number): boolean {
 export function resolveConsoleHealth(status: StatusPayload | null, now = Date.now()): ConsoleHealth {
 	if (status === null) {
 		return { state: 'loading', color: '#64748b', isReady: false };
+	}
+	// The official CLI owns authentication; no pool is not a login failure.
+	if (status.runtimeMode === 'official_native') {
+		return { state: 'native', color: status.dormantReason ? '#f59e0b' : 'var(--agy-text-secondary)', isReady: false };
 	}
 	if (status.dormantReason) {
 		return { state: 'warn', color: '#f59e0b', isReady: false };

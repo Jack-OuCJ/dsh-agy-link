@@ -12,12 +12,15 @@ export const PKG_NAME = 'dsh-agy-link'
 export type PermissionMode = 'skip' | 'auto' | 'plan' | 'accept-edits'
 
 export type AgyTransportMode = 'cli' | 'acp'
+export type RuntimeMode = 'managed' | 'official_native'
 
 export type WarmupWindowMode = 'weekly' | '5h' | 'both'
 export type TranslateDisplayMode = 'card' | 'replace'
 
 
 export interface PluginConfig {
+  /** Selects the service graph at activation, not the per-request transport. */
+  runtimeMode: RuntimeMode
   enabled: boolean
   /** Absolute path to the agy binary; empty string = resolve from PATH. */
   agyBin: string

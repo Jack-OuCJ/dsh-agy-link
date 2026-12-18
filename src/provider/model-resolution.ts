@@ -42,9 +42,10 @@ export function activeAccount(deps: ModelResolutionDeps): ManagedAccount | undef
 }
 
 export function listAvailableModels(deps: ModelResolutionDeps): readonly LlmModelInfo[] {
+  const cfg = deps.getConfig()
+  if (cfg.runtimeMode === 'official_native') return pickerRows(deps, cfg, deps.catalog.get().models, [])
   const pool = deps.pool
   const accounts = pool ? pool.getAccounts().filter((a) => a.enabled) : []
-  const cfg = deps.getConfig()
   const activeAcc = activeAccount(deps)
 
   // Default (issue #106 / v0.6.21 isolation): the picker shows only the models
@@ -77,6 +78,13 @@ export function listAvailableModels(deps: ModelResolutionDeps): readonly LlmMode
     models = deps.catalog.getUnion(accounts, pool)
   }
 
+  const quotaScoped = useKeyCatalog ? [] : quotaScopeAccounts(pool, accounts, activeAcc, cfg.poolWideCatalog)
+  return pickerRows(deps, cfg, models, quotaScoped)
+}
+
+function pickerRows(
+  deps: ModelResolutionDeps, cfg: PluginConfig, models: readonly CatalogEntry[], quotaScoped: readonly ManagedAccount[],
+): readonly LlmModelInfo[] {
   const { entries, dropped } = sanitizeCatalogEntries(models)
   if (dropped.length > 0) {
     deps.warnOnce(
@@ -84,9 +92,6 @@ export function listAvailableModels(deps: ModelResolutionDeps): readonly LlmMode
       'model catalog contained duplicate ids [' + dropped.join(', ') + '] — kept first occurrence so DSH does not drop the whole provider group (INVALID_CATALOG)',
     )
   }
-  const quotaScoped = useKeyCatalog
-    ? []
-    : quotaScopeAccounts(pool, accounts, activeAcc, cfg.poolWideCatalog)
   const visible = visibleEntries(entries, quotaScoped, cfg)
   return visible.map((m) => ({
     provider: PROVIDER_ID,
@@ -176,17 +181,15 @@ function quotaCatalogForAccounts(accounts: readonly ManagedAccount[]): CatalogEn
   return out
 }
 
-export function resolveModelInfo(deps: ModelResolutionDeps, model: string): LlmResolvedModelInfo {
+function resolveCatalogEntry(deps: ModelResolutionDeps, cfg: PluginConfig, cleanId: string) {
+  if (cfg.runtimeMode === 'official_native') return findEntry(deps.catalog.get(), cleanId)
   const pool = deps.pool
   const activeAcc = activeAccount(deps)
-  const cfg = deps.getConfig()
   const accounts = pool ? pool.getAccounts().filter((a) => a.enabled) : []
-  const rawModel = typeof model === 'string' ? model.trim() : ''
-  const cleanId = rawModel !== '' ? rawModel : cfg.defaultModel
 
   const unionModels = deps.catalog.getUnion(accounts, pool)
   const allModels = deps.catalog.getAllKnownModels(accounts)
-  const entry = unionModels.find((m) => m.id === cleanId)
+  return unionModels.find((m) => m.id === cleanId)
     ?? allModels.find((m) => m.id === cleanId)
     ?? findEntry(deps.catalog.get(GEMINI_KEY_ACCOUNT_ID), cleanId)
     ?? findEntry(deps.catalog.get(activeAcc?.id), cleanId)
@@ -195,6 +198,13 @@ export function resolveModelInfo(deps: ModelResolutionDeps, model: string): LlmR
     // #131). Resolution must still find it — an in-flight conversation keeps
     // working after the user unticks it in the settings panel.
     ?? quotaCatalogForAccounts(quotaScopeAccounts(pool, accounts, activeAcc, cfg.poolWideCatalog)).find((m) => m.id === cleanId)
+}
+
+export function resolveModelInfo(deps: ModelResolutionDeps, model: string): LlmResolvedModelInfo {
+  const cfg = deps.getConfig()
+  const rawModel = typeof model === 'string' ? model.trim() : ''
+  const cleanId = rawModel !== '' ? rawModel : cfg.defaultModel
+  const entry = resolveCatalogEntry(deps, cfg, cleanId)
   const rawName = entry ? entry.name : cleanId
   const name = (typeof rawName === 'string' && rawName.trim() !== '') ? rawName.trim() : cleanId
   const configuredWindow = typeof cfg.contextWindowDefault === 'number' && cfg.contextWindowDefault > 0 ? cfg.contextWindowDefault : 200_000

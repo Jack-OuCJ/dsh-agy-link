@@ -39,6 +39,9 @@ export function prepareOrchestratorSettingsForAcp(input: {
   skipOrchestrator?: boolean
   log?: (msg: string) => void
 }): OrchestratorPrep {
+  // Reserve a distinct process generation without touching agy's settings,
+  // fingerprinting managed keys, or probing a proxy.
+  if (input.cfg.runtimeMode === 'official_native') return { ok: true, settingsTag: 'official_native' }
   if (isGeminiKeyAccountId(input.account?.id)) {
     const fp = readGeminiKeyFingerprint(input.account?.id, input.cfg.geminiBaseUrl, resolveProxy(input.account, input.cfg) ?? '') ?? 'default'
     return { ok: true, settingsTag: `gkey:${fp}` }

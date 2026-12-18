@@ -9,6 +9,8 @@
 // this file is the composition root.
 import type { Context } from '@deepseek-ai/cordis'
 import { fileURLToPath } from 'node:url'
+import { requestedRuntimeMode } from './common/config.ts'
+import { applyNative } from './host/native-wiring.ts'
 import { runBootHygiene } from './host/boot-hygiene.ts'
 import { scheduleBootMaintenance } from './host/boot-maintenance.ts'
 import { observeBridgeAssemblies } from './host/bridge-steps.ts'
@@ -32,6 +34,9 @@ export const name = 'dsh-agy-link'
 export const inject = ['llm', 'commands']
 
 export function apply(ctx: Context, entryConfig: Record<string, unknown> = {}): void {
+  if (requestedRuntimeMode(entryConfig) === 'official_native') {
+    return applyNative(ctx, entryConfig, fileURLToPath(new URL('.', import.meta.url)))
+  }
   const services = createHostServices(ctx, entryConfig)
   const { getConfig, log, pool, quota, auth, poolAuth, acpPool, notifyPicker, bridgeState, webServerPort } = services
 
@@ -72,6 +77,7 @@ export function apply(ctx: Context, entryConfig: Record<string, unknown> = {}): 
   const { syncMcpBridge, askBridge } = mountMcpBridgeController(ctx, services, bridgeScriptPath, () => bridgeDisposed)
 
   services.onConfigWritten = (key, value) => {
+    if (key === 'runtimeMode') return
     syncAdapterRegistration()
     tools.syncTools()
     syncMcpBridge()

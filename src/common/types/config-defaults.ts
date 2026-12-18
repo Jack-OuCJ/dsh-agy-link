@@ -4,7 +4,7 @@ import type { PluginConfig } from './config.ts'
 
 export function defaultConfig(): PluginConfig {
   return {
-    enabled: true,
+    enabled: true, runtimeMode: 'managed',
     agyBin: '',
     extraArgs: [],
     permissionMode: 'skip',

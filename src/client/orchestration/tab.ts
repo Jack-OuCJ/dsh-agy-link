@@ -7,7 +7,7 @@
 
 import { NS } from '../locales.ts'
 import { currentSessionId, serviceOf, servicesContext } from '../services.ts'
-import { getStatusSnapshot, isUiVisible, subscribeStatusSnapshot, type StatusPayload } from '../status.ts'
+import { getStatusSnapshot, isUiVisible, managedRoutesAvailable, subscribeStatusSnapshot, type StatusPayload } from '../status.ts'
 import { OrchestrationPanel, OrchestrationTabTitle } from './Panel.ts'
 
 /** The tab type's kind: what `openTab` names. */
@@ -105,10 +105,10 @@ export function installOrchestrationTab(ctx: unknown): boolean {
         teardown()
       }
     }
-    sync(isUiVisible(getStatusSnapshot(), 'showOrchestration'))
+    sync(orchestrationEnabled(getStatusSnapshot()))
     // Follow the shared status poll instead of a private timer: the snapshot is
     // published once per poll, so the switch flips tabs in and out immediately.
-    const unsub = subscribeStatusSnapshot((st) => sync(isUiVisible(st, 'showOrchestration')))
+    const unsub = subscribeStatusSnapshot((st) => sync(orchestrationEnabled(st)))
     return () => {
       unsub()
       teardown()
@@ -158,8 +158,12 @@ export function openOrchestrationTab(): boolean {
   }
 }
 
+function orchestrationEnabled(status: StatusPayload | null): boolean {
+  return managedRoutesAvailable(status) && isUiVisible(status, 'showOrchestration')
+}
+
 /** Whether this host can show the page at all (drives the header button). */
 export function canOpenOrchestrationTab(status?: StatusPayload | null): boolean {
-  if (!isUiVisible(status ?? getStatusSnapshot(), 'showOrchestration')) return false
+  if (!orchestrationEnabled(status ?? getStatusSnapshot())) return false
   return serviceOf<SidebarLike>(servicesContext(), 'sidebarRight') !== undefined
 }

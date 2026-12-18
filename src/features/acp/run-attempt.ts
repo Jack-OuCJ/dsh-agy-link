@@ -10,14 +10,12 @@ import {
 } from '../../common/types.ts'
 import { logSize, readLogSlice } from '../../host/agy-log.ts'
 import type { RunRecording } from '../../host/recording.ts'
-import { ensureIsolatedKeychain } from '../../runtime/agy/keychain.ts'
 import { resolveModelSlug } from '../../domain/models/parse.ts'
-import { readAccountCredential } from '../../domain/credentials/backup.ts'
-import { accountTokenFilePath } from '../../domain/credentials/docs.ts'
 
 import { buildAgyEnv } from '../../runtime/net/account-env.ts'
 import { prepareOrchestratorSettingsForAcp } from './orchestrator-prep.ts'
 import { createAttemptRecorder, type AttemptDeps, type AttemptInput, type AttemptSlot } from '../../provider/attempt.ts'
+import { officialAttemptConflict } from '../../provider/official-attempt.ts'
 import { isGeminiKeyAccountId } from '../../common/pool-types.ts'
 import { createLiveQuotaController, reportDirectToolQuota } from '../../provider/quota-failover.ts'
 import { SubagentTracker } from '../subagent/tracker.ts'
@@ -30,7 +28,7 @@ import type { AcpProcess } from './client.ts'
 import type { AcpSessionPool } from './pool.ts'
 import type { AcpStdioMcpServer } from './session-ops.ts'
 import { bindAttemptRoute, configureRouteEnv, openOwnedSession } from './session-routes.ts'
-import { buildEmptyAcpTurnMessage, buildPromptFailure } from './prompt-failure.ts'
+import { buildEmptyAcpTurnMessage, buildPromptFailure, EmptyAcpTurnError, officialOpeningFailure } from './prompt-failure.ts'
 import { acpPromptResultToAgyEvent, acpUpdateToAgyEvents, createAcpStreamState } from './protocol.ts'
 import { rebuildAcpSession } from './rebuild.ts'
 import {
@@ -44,7 +42,7 @@ import { AcpTranscriptUsageTailer, flushTranscriptUsageSamples } from './transcr
 import { reportAcpCacheTurn } from './cache-turn.ts'
 import { bindAcpPermissionBridge, bindInteractiveKeepalive, FIRST_OUTPUT_GATE_MS, firstLine, formatScheduleReleaseNotice, loadInlineAcpImages, maybeWarnRestrictedSubagent, mergeAddDirs, resolveAcpPromptBudgets } from './turn-format.ts'
 import { createBackgroundWaitMonitor, persistInterimAcpBinding } from './bg-wait-notice.ts'
-import { healAcpAuthOnce, isAcpPreStreamAuthError, needsSharedSlot } from './auth-heal.ts'
+import { healAcpAuthOnce, isAcpPreStreamAuthError, isOfficialAuthError, needsSharedSlot, prepareManagedAcpHome } from './auth-heal.ts'
 
 /** Drive one prompt and classify what happened. Never settles, never cleans up. */
 async function runAcpPrompt(opts: {
@@ -81,7 +79,7 @@ async function runAcpPrompt(opts: {
   const roundLog = (): string => (logFile === null ? '' : readLogSlice(logFile, logOffset))
   let quotaCancelled = false
   let releaseHoldPin: (() => void) | undefined
-  const quotaCtrl = createLiveQuotaController({
+  const quotaCtrl = cfg.runtimeMode === 'official_native' ? null : createLiveQuotaController({
     pool: deps.pool,
     geminiKeys: deps.geminiKeys,
     account,
@@ -107,7 +105,7 @@ async function runAcpPrompt(opts: {
         accountHome: recorder.rec.accountHome,
         log: deps.log,
         onEvent: (ev) => wiring.onEvent(ev),
-        onQuotaExhausted: (info) => quotaCtrl.handleQuotaExhausted(info),
+        onQuotaExhausted: quotaCtrl?.handleQuotaExhausted,
         noteActivity: () => { keepaliveTurn?.(); keepaliveHold?.() },
       })
     : null
@@ -223,7 +221,7 @@ async function runAcpPrompt(opts: {
     flushBannerGate()
     subTracker?.flush()
     flushTranscriptUsage()
-    let liveQf = quotaCtrl.failoverState()
+    let liveQf = quotaCtrl?.failoverState() ?? null
     if (liveQf !== null) throw new Error(liveQf.rawErrorText)
     const isCancelled = () => recorder.rec.isAbortRequested || result.stopReason === 'cancelled' || result.stopReason === 'canceled'
     if (
@@ -253,7 +251,7 @@ async function runAcpPrompt(opts: {
         maxTurnMs,
         signal: input.signal,
         isCancelled: () => recorder.rec.isAbortRequested,
-        hasQuotaFailover: () => quotaCtrl.failoverState()?.rawErrorText ?? null,
+        hasQuotaFailover: () => quotaCtrl?.failoverState()?.rawErrorText ?? null,
         log: deps.log,
         timing: deps.acpHoldTiming,
         subTrackerFlush: () => subTracker?.flush(),
@@ -278,7 +276,7 @@ async function runAcpPrompt(opts: {
         ...(input.sessionKey !== '' && deps.hasPendingHumanSteer ? { hasPendingHumanSteer: () => deps.hasPendingHumanSteer!(input.sessionKey) } : {}),
         ...(input.sessionKey !== '' && deps.subscribeHumanSteer ? { subscribeHumanSteer: (cb: () => void) => deps.subscribeHumanSteer!(input.sessionKey, cb) } : {}),
       })
-      liveQf = quotaCtrl.failoverState()
+      liveQf = quotaCtrl?.failoverState() ?? null
       if (liveQf !== null) throw new Error(liveQf.rawErrorText)
     }
     if (usageTailer && !input.signal?.aborted && !isCancelled()) {
@@ -306,7 +304,7 @@ async function runAcpPrompt(opts: {
         flushBannerGate()
         subTracker?.flush()
         flushTranscriptUsage()
-        liveQf = quotaCtrl.failoverState()
+        liveQf = quotaCtrl?.failoverState() ?? null
         if (liveQf !== null) throw new Error(liveQf.rawErrorText)
         return acpPromptResultToAgyEvent(sid, result, streamState.accumulatedText, streamState.lastContextUsed)
       },
@@ -324,7 +322,7 @@ async function runAcpPrompt(opts: {
     if (quotaBanner !== undefined) throw new Error(quotaBanner)
     const resolvedInTurn = holdTracker?.getResolvedWork()
     if (!quotaCancelled && isCancelled()) {
-      return buildAcpPromptOutcome({ kind: 'aborted', code: Err.AGY_ERROR, message: 'ACP prompt cancelled' }, startedAt, roundStderr(), quotaCtrl.cooledFamilies(), { ...(resolvedInTurn ? { resolvedInTurn } : {}), ...(releaseHoldPin ? { releaseHoldPin } : {}) })
+      return buildAcpPromptOutcome({ kind: 'aborted', code: Err.AGY_ERROR, message: 'ACP prompt cancelled' }, startedAt, roundStderr(), quotaCtrl?.cooledFamilies(), { ...(resolvedInTurn ? { resolvedInTurn } : {}), ...(releaseHoldPin ? { releaseHoldPin } : {}) })
     }
     if (resEv.kind === 'result' && !resEv.ok && (resEv.response === '' || isNonConsumableResultError(resEv.ok, resEv.error, resEv.response))) {
       throw new Error(resEv.error ?? 'ACP prompt returned error without response')
@@ -338,14 +336,15 @@ async function runAcpPrompt(opts: {
       scheduleReleased: result._agyScheduleRelease === true, flags: readFlags(),
       ...(input.agyOnEvent ? { onEvent: input.agyOnEvent } : {}),
     })
-    recorder.rec.append(finalResEv)
-    input.agyOnEvent?.(finalResEv)
-    const textOnly = streamState.accumulatedText.trim()
+    if (sawRealOutput || cfg.runtimeMode !== 'official_native') {
+      recorder.rec.append(finalResEv)
+      input.agyOnEvent?.(finalResEv)
+    }
     if (!sawRealOutput) {
       if (danglingBanner !== null) failedBanner = danglingBanner
-      throw new Error(buildEmptyAcpTurnMessage(roundStderr(), roundLog(), textOnly))
+      throw new EmptyAcpTurnError(buildEmptyAcpTurnMessage(roundStderr(), roundLog(), streamState.accumulatedText.trim()))
     }
-    return buildAcpPromptOutcome(null, startedAt, roundStderr(), quotaCtrl.cooledFamilies(), {
+    return buildAcpPromptOutcome(null, startedAt, roundStderr(), quotaCtrl?.cooledFamilies(), {
       ...(resolvedInTurn ? { resolvedInTurn } : {}),
       ...(releaseHoldPin ? { releaseHoldPin } : {}),
       ...(result._agyScheduleRelease === true ? { scheduleReleased: true } : {}),
@@ -358,18 +357,16 @@ async function runAcpPrompt(opts: {
     }
     const resolvedInTurn = holdTracker?.getResolvedWork()
     return buildPromptFailure({
-      cfg,
-      deps,
-      input,
+      cfg, deps, input,
       rec: recorder.rec,
       err,
       stderrText: roundStderr(),
       logText: roundLog(),
-      quotaFailover: quotaCtrl.failoverState(),
+      quotaFailover: quotaCtrl?.failoverState() ?? null,
       quotaCancelled,
       emittedAny,
       sawRealOutput,
-      cooledInLiveFamilies: quotaCtrl.cooledFamilies(),
+      cooledInLiveFamilies: quotaCtrl?.cooledFamilies() ?? new Set(),
       startedAt,
       ...(failedBanner !== undefined ? { failureBanner: failedBanner } : {}),
       ...(resolvedInTurn !== undefined ? { resolvedInTurn } : {}),
@@ -392,8 +389,8 @@ async function runAcpPrompt(opts: {
 }
 
 /**
- * Open or resume an ACP session and fall back cleanly (`null`, keeping `slot`
- * held) on pre-stream failures. Once the session is ready, stream the prompt in
+ * Open or resume an ACP session. Only managed mode can fall back (`null`,
+ * keeping `slot` held) on pre-stream failures. Once ready, stream the prompt in
  * the background and return the live `RunRecording`.
  */
 export async function runAcpAttempt(
@@ -406,33 +403,29 @@ export async function runAcpAttempt(
   onSessionOpening?: (env: NodeJS.ProcessEnv) => (() => void) | undefined,
 ): Promise<RunRecording | null> {
   const { cfg, account, sessionKey, workspaceRoot } = input
+  const official = cfg.runtimeMode === 'official_native'
+  const conflict = official && officialAttemptConflict(input)
+  if (conflict) {
+    slot.releaseOnce()
+    deps.clearInFlightPrompt(sessionKey, input.prompt)
+    throw new Error(conflict)
+  }
   if (input.signal?.aborted) {
     return settleEarlyAbort(deps, input, slot, input.binding?.conversationId ?? null, 'request aborted before ACP session opened')
   }
   if (input.bridgeTurn && !mcpServers?.length) {
     return settleEarlyFailure(deps, input, slot, null, { kind: 'error', code: Err.BUSY, message: 'Expired ACP bridge lease' })
   }
-  if (account && account.dir) {
-    ensureIsolatedKeychain(account.dir)
-    if (!account.systemHome && !isGeminiKeyAccountId(account.id)) readAccountCredential(accountTokenFilePath(account, account.dir), deps.log)
-  }
-  const env = buildAgyEnv({
-    ...(account === undefined ? {} : { account }),
-    cfg,
-    ...(sessionKey === '' ? {} : { sessionId: sessionKey }),
-    telemetryFlags: cfg.disableTelemetry,
-  })
+  if (!official) prepareManagedAcpHome(account, deps.log)
+  const env = buildAgyEnv({ account, cfg, sessionId: sessionKey, telemetryFlags: cfg.disableTelemetry })
   const multiplex = cfg.mcpConfigScope === 'acp'
   configureRouteEnv(env, multiplex, input.bridgeRoute)
   // Persist orchestrator seats and/or `useG1Credits` into `<home>/.gemini/antigravity-cli/settings.json` (#204).
   const prep = prepareOrchestratorSettingsForAcp({
-    cfg, activeModel: input.activeModel, account,
-    skipOrchestrator: input.isAux,
-    ...(input.routeTier === undefined ? {} : { routeTier: input.routeTier }),
-    ...(deps.log === undefined ? {} : { log: deps.log }),
+    cfg, activeModel: input.activeModel, account, skipOrchestrator: input.isAux,
+    routeTier: input.routeTier, log: deps.log,
   })
   if (!prep.ok) return null
-  const settingsTag = prep.settingsTag
   if (account && deps.ensureFreshToken && input.tokenRefreshedFor !== account.id) {
     const fresh = await raceAbort(deps.ensureFreshToken(account), input.signal, 'aborted').catch(() => false)
     if (input.signal?.aborted) {
@@ -459,10 +452,10 @@ export async function runAcpAttempt(
         ...(account ? { accountId: account.id } : {}),
         mode: input.permissionMode, sandbox: input.sandbox ?? cfg.sandbox, agent: (input.agent ?? cfg.agent).trim(),
         ...(procAddDirs.length > 0 ? { addDirs: procAddDirs } : {}),
-        preemptAutoUpdate: cfg.suppressAgyAutoUpdate,
+        preemptAutoUpdate: !official && cfg.suppressAgyAutoUpdate,
         ...(account?.email ? { expectedEmail: account.email } : {}),
         ...(account?.dir && !account.systemHome && !isGeminiKeyAccountId(account.id) ? { expectedIsolated: true } : {}),
-        ...(settingsTag === undefined ? {} : { settingsTag }),
+        ...(prep.settingsTag === undefined ? {} : { settingsTag: prep.settingsTag }),
         usesSharedSlot, multiplex,
       })
       grant = bindAttemptRoute(proc, multiplex, mcpServers, input.bridgeRoute, deps.bindBridgeRoute, input.signal)
@@ -498,7 +491,7 @@ export async function runAcpAttempt(
       grant?.revoke()
       const msg = err instanceof Error ? err.message : String(err)
       const identityFailure = identityFailureKind(msg)
-      const auth = !identityFailure && isAcpPreStreamAuthError(msg)
+      const auth = !identityFailure && (official ? isOfficialAuthError(msg) : isAcpPreStreamAuthError(msg))
       try {
         if (proc && (identityFailure || auth)) pool.openingFailed(proc, identityFailure ?? 'unauthenticated')
         if (sid && proc) await pool.retireSession(proc, sid, 'opening')
@@ -508,6 +501,10 @@ export async function runAcpAttempt(
         if (err instanceof AcpSessionHandoffError) {
           deps.log?.(`${msg} — refusing concurrent resume and CLI fallback`)
           return await settleEarlyFailure(deps, input, slot, input.binding?.conversationId ?? null, { kind: 'error', code: Err.BUSY, message: msg })
+        }
+        if (official) {
+          if (proc && !sid && !auth && !identityFailure) pool.openingFailed(proc, 'opening')
+          return await settleEarlyFailure(deps, input, slot, null, officialOpeningFailure(msg, auth))
         }
         // mismatch = another account in the log (AUTH); unproven = userinfo died on the network (NETWORK).
         if (identityFailure === 'mismatch' && !identityRetried && account && deps.reinstallCredentialSlot) {

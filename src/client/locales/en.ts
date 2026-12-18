@@ -1,6 +1,15 @@
 import type { AgyDictionary } from './zh.ts'
 
 export const en: AgyDictionary = {
+  'runtime.missingCli': 'agy was not found. Install the official CLI, make sure agy is on the PATH used by DSH, then restart DSH.',
+  'runtime.disabled': 'Antigravity is disabled. Set enabled to true in the plugin configuration, then restart DSH.',
+  'runtime.discoveryFailed': 'Could not load the model list. Check your agy sign-in and network connection, then restart DSH.',
+  'runtime.subagentsDesc': 'Allow agy to use its built-in subagent and browser subagent tools.',
+  'runtime.label': 'Runtime mode', 'runtime.managed': 'Managed accounts', 'runtime.native': 'Official CLI',
+  'runtime.hint': 'Restart DSH to switch modes. Official CLI uses your local agy sign-in. The plugin does not manage or rotate accounts in this mode.',
+  'runtime.pending': 'Current: {current}. Restart DSH to switch to {target}.',
+  'runtime.locked': 'The DSH_AGY_RUNTIME_MODE environment variable locks this setting.',
+  'runtime.login': 'On the machine running DSH, open a terminal as the same user, run agy acp --login and follow the sign-in prompts.',
   'section.label': 'Antigravity', 'console.title': 'Antigravity Management Console',
   'code.title': 'Code', 'code.inspect': 'Inspect',
   'tv.command': 'Command', 'tv.write': 'Write', 'tv.edit': 'Edit', 'tv.read': 'Read', 'tv.search': 'Search', 'tv.webSearch': 'Web Search', 'tv.list': 'List', 'tv.delete': 'Delete', 'tv.tool': 'Tool',

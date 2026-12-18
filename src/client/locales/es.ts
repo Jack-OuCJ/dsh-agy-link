@@ -1,6 +1,15 @@
 import type { AgyDictionary } from './zh.ts'
 
 export const es: AgyDictionary = {
+  'runtime.missingCli': 'No se encontró agy. Instala la CLI oficial, comprueba que agy esté en el PATH de DSH y reinicia DSH.',
+  'runtime.disabled': 'Antigravity está desactivado. Establece enabled en true en la configuración del complemento y reinicia DSH.',
+  'runtime.discoveryFailed': 'No se pudo cargar la lista de modelos. Comprueba tu sesión de agy y la conexión de red y reinicia DSH.',
+  'runtime.subagentsDesc': 'Permite que agy use sus herramientas integradas de subagentes y subagentes de navegador.',
+  'runtime.label': 'Modo de ejecución', 'runtime.managed': 'Cuentas gestionadas', 'runtime.native': 'CLI oficial',
+  'runtime.hint': 'Reinicia DSH para cambiar de modo. La CLI oficial usa la sesión local de agy. El complemento no gestiona ni alterna cuentas en este modo.',
+  'runtime.pending': 'Actual: {current}. Reinicia DSH para cambiar a {target}.',
+  'runtime.locked': 'La variable de entorno DSH_AGY_RUNTIME_MODE bloquea esta opción.',
+  'runtime.login': 'En el equipo que ejecuta DSH, abre una terminal con el mismo usuario, ejecuta agy acp --login y sigue las instrucciones para iniciar sesión.',
   'section.label': 'Antigravity', 'console.title': 'Consola de administración de Antigravity',
   'code.title': 'Código', 'code.inspect': 'Inspeccionar',
   'tv.command': 'Comando', 'tv.write': 'Escribir', 'tv.edit': 'Editar', 'tv.read': 'Leer', 'tv.search': 'Buscar', 'tv.webSearch': 'Búsqueda web', 'tv.list': 'Listar', 'tv.delete': 'Eliminar', 'tv.tool': 'Herramienta',

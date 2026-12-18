@@ -2,6 +2,7 @@
 // the host webServer and returns one disposer that tears them all down.
 // Route bodies live in ./routes/*; this module only wires them up.
 import type { HostServices } from '../../host/services.ts'
+import type { NativeHostServices } from '../../host/native-services.ts'
 import { authorizePluginRequest, type HttpRequestLike } from '../../host/media-route.ts'
 import { methodOf, sendJson, type RawRes, type RouteRegistrar, type WebServerLike } from './respond.ts'
 import { register as registerStatus } from './routes/status.ts'
@@ -9,9 +10,10 @@ import { register as registerSessionView } from './routes/session-view.ts'
 import { register as registerPool } from './routes/pool.ts'
 import { register as registerPoolExtras } from './routes/pool-extras.ts'
 import { register as registerAuth } from './routes/auth.ts'
-import { register as registerConfig } from './routes/config.ts'
+import { register as registerConfig, registerNativeConfig } from './routes/config.ts'
 import { register as registerTranslate } from './routes/translate.ts'
-import { register as registerMedia } from './routes/media.ts'
+import { register as registerMedia, registerPreview } from './routes/media.ts'
+import { registerNativeViews } from './routes/native-views.ts'
 import { register as registerEmbed } from './routes/embed.ts'
 import { register as registerEcosystem } from './routes/ecosystem.ts'
 import { register as registerLease } from './routes/lease.ts'
@@ -37,7 +39,7 @@ function isRouterAuthExempt(path: string): boolean {
   )
 }
 
-export function registerRoutes(webServer: WebServerLike, services: HostServices): () => void {
+function guardedRegistrar(webServer: WebServerLike, services: Pick<HostServices, 'connection'>) {
   const disposers: Array<() => void> = []
   const reg: RouteRegistrar = (route) => {
     const exempt = isRouterAuthExempt(route.path)
@@ -63,6 +65,29 @@ export function registerRoutes(webServer: WebServerLike, services: HostServices)
     const d = webServer.register(guarded) as unknown as () => void | undefined
     if (typeof d === 'function') disposers.push(d)
   }
+  const dispose = () => {
+    for (const d of disposers) {
+      try {
+        d()
+      } catch {
+        // route already gone (server teardown) — nothing to do
+      }
+    }
+  }
+  return { reg, dispose }
+}
+
+export function registerNativeRoutes(webServer: WebServerLike, services: NativeHostServices): () => void {
+  const { reg, dispose } = guardedRegistrar(webServer, services)
+  registerNativeViews(reg, services)
+  registerNativeConfig(reg, services)
+  registerPreview(reg, services)
+  registerEmbed(reg, services)
+  return dispose
+}
+
+export function registerRoutes(webServer: WebServerLike, services: HostServices): () => void {
+  const { reg, dispose } = guardedRegistrar(webServer, services)
   registerStatus(reg, services)
   registerSessionView(reg, services)
   registerPool(reg, services)
@@ -81,12 +106,6 @@ export function registerRoutes(webServer: WebServerLike, services: HostServices)
   return () => {
     disposeBtwStreams()
     disposeLease()
-    for (const d of disposers) {
-      try {
-        d()
-      } catch {
-        // route already gone (server teardown) — nothing to do
-      }
-    }
+    dispose()
   }
 }

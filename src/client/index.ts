@@ -24,7 +24,7 @@ import { installAgySlashUi } from './slash-commands.ts';
 import { installCompactionCard } from './compaction.ts';
 import { ensureScrollListener, disposeScrollListener, setOverlaySuspended } from './scroll-guard.ts';
 import { installSettingsNavIcon } from './icons.ts';
-import { disposeStatusPolling, ensureStatusPolling } from './status.ts';
+import { disposeStatusPolling, startStatusPolling } from './status.ts';
 import { h } from './react.ts';
 import { injectGlobalStyles } from './styles.ts';
 import { agyModalStore } from './ui/Modal.ts';
@@ -56,7 +56,7 @@ export function apply(ctx: ClientContext): void {
 	setServicesContext(ctx);
 	injectGlobalStyles();
 	ctx.effect(() => {
-		ensureStatusPolling();
+		startStatusPolling();
 		return () => {
 			disposeStatusPolling();
 		};

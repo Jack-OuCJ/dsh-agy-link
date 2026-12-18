@@ -8,9 +8,19 @@
 import { isGeminiKeyAccountId, type ManagedAccount } from '../../common/pool-types.ts'
 import type { AttemptDeps, AttemptInput } from '../../provider/attempt.ts'
 import { supportsSshIsolation } from '../../runtime/agy/env.ts'
-import { raceAbort } from '../../common/types.ts'
+import { ensureIsolatedKeychain } from '../../runtime/agy/keychain.ts'
+import { readAccountCredential } from '../../domain/credentials/backup.ts'
+import { accountTokenFilePath } from '../../domain/credentials/docs.ts'
+import { looksLikeAuthFailure, raceAbort } from '../../common/types.ts'
+
+export function prepareManagedAcpHome(account: ManagedAccount | undefined, log?: AttemptDeps['log']) {
+  if (!account?.dir) return
+  ensureIsolatedKeychain(account.dir)
+  if (!account.systemHome && !isGeminiKeyAccountId(account.id)) readAccountCredential(accountTokenFilePath(account, account.dir), log)
+}
 
 export async function needsSharedSlot(deps: AttemptDeps, input: AttemptInput) {
+  if (input.cfg.runtimeMode === 'official_native') return false
   const { account } = input
   let agyVer = deps.agyVersion?.() ?? null
   if (process.platform === 'win32' && account?.dir && !account.systemHome && agyVer === null && deps.resolveAgyVersion) {
@@ -30,6 +40,13 @@ export function isAcpPreStreamAuthError(message: string): boolean {
   const auth = message.split(/\r?\n/).filter(line => !/\bmcp\b/i.test(line)).join('\n')
   return ACP_AUTH_ERROR_RE.test(auth)
 }
+
+/** Official sign-in belongs to the CLI user, including RPC and streamed 401s. */
+export function isOfficialAuthError(message: string): boolean {
+  return isAcpPreStreamAuthError(message) || looksLikeAuthFailure(message) || /\bUNAUTHENTICATED\s*\(code 401\)/i.test(message)
+}
+
+export const OFFICIAL_SIGN_IN = 'Sign in with the official agy CLI in a terminal, then retry.'
 
 /**
  * Refresh the account's OAuth credential (and re-assert the Windows credential

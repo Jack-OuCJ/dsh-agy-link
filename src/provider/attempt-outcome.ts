@@ -60,6 +60,7 @@ import {
   type SpawnPlan,
 } from './attempt.ts'
 import { prepareCliFallback, startAttemptProcess, type SpawnedAttempt } from './attempt-spawn.ts'
+import { runOfficialAttempt } from './official-attempt.ts'
 
 function describeDispatchTimeoutNotice(cfg: PluginConfig, attempt: number, maxAttempts: number, backoffMs: number): string {
   return '[agy] 等待 agy 凭据槽已超过 ' + cfg.dispatchTimeoutMinutes + ' 分钟，正在重新排队（' +
@@ -105,7 +106,7 @@ async function acquireSlotLease(
   // NODE_TEST_CONTEXT, and the fake-agy pool tests build accounts that do not
   // own the machine's system login. Their credential-slot unit tests inject a
   // fake IO and still exercise the handoff directly.
-  if (process.env.NODE_TEST_CONTEXT !== undefined) return undefined
+  if (input.cfg.runtimeMode === 'official_native' || process.env.NODE_TEST_CONTEXT !== undefined) return undefined
   const { cfg, account, signal } = input
   if (isGeminiKeyAccountId(account?.id)) return undefined
   // On agy >= 1.5, isolated accounts pass SSH_CONNECTION so agy bypasses the
@@ -543,6 +544,7 @@ export async function* runAgyAttempt(
   // deterministically and dispatch sees the exact NUL-sanitized prompt.
   const sanitizedPrompt = sanitizeAndTrimPrompt(input.prompt, input.cfg, deps.log)
   const attemptInput: AttemptInput = { ...input, prompt: sanitizedPrompt }
+  if (input.cfg.runtimeMode === 'official_native') return runOfficialAttempt(deps, attemptInput)
   // Refresh/sync credentials once before slot acquisition.
   if (attemptInput.account && deps.ensureFreshToken) {
     const ok = await deps.ensureFreshToken(attemptInput.account).catch(() => false)
@@ -562,9 +564,7 @@ export async function* runAgyAttempt(
   const acpCoversSettings = orchestratorSettingsCoveredByAcp(attemptInput)
   if ((attemptInput.transport ?? attemptInput.cfg.transport) === 'acp' && deps.runAcp && !attemptInput.jsonSchema && (!effectiveAgySettings || acpCoversSettings)) {
     const acpRec = await deps.runAcp(deps, attemptInput, slot).catch(() => null)
-    if (acpRec !== null) {
-      return acpRec
-    }
+    if (acpRec !== null) return acpRec
     if (input.binding && !attemptInput.binding) {
       // ACP invalidated the saved conversation. If the prompt omitted system
       // sections that cannot be restored, fail cleanly instead of sending half a prompt.

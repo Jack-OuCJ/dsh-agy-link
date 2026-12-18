@@ -137,20 +137,22 @@ const closeConsoleModal = (): void => {
 
 function HeaderBadge({ hostId, sessionId, t }: { hostId: string; sessionId: string; t: StatusTranslator }): unknown {
 	const { status } = useAgyStatus();
-	const view = useSessionView(sessionId);
+	const native = status?.runtimeMode === 'official_native';
+	const view = useSessionView(native ? '' : sessionId);
 	// Wall-clock tick: cooldown dots derive from Date.now() and the payload
 	// does not change when a cooldown lapses.
 	const [, setTimeTick] = useState(0);
 	useEffect(() => {
+		if (native) return;
 		const timer = setInterval(() => setTimeTick((n) => n + 1), 30_000);
 		return () => clearInterval(timer);
-	}, []);
+	}, [native]);
 
 	if (!isUiVisible(status, 'showHeaderBadge')) {
 		return null;
 	}
 
-	const pool = status?.pool;
+	const pool = native ? undefined : status?.pool;
 	// Live agy-internal subagents for THIS session (injected by the header slot).
 	const subSessions = (status as unknown as { subagents?: Array<{ session: string; total: number; running: number; items: SubagentItem[] }> })?.subagents ?? [];
 	const mySubs = sessionId !== '' ? subSessions.find((s) => s.session === sessionId) : undefined;
@@ -158,7 +160,7 @@ function HeaderBadge({ hostId, sessionId, t }: { hostId: string; sessionId: stri
 	const realSubItems = subItems.filter(isRealSubagentItem);
 	const accounts = pool?.accounts ?? [];
 	const now = Date.now();
-	const readout = resolveBadgeReadout({ pool, accounts, view, sessionScoped: sessionId !== '', now, lowQuotaCooldown: status?.lowQuotaCooldown !== false });
+	const readout = resolveBadgeReadout({ pool, accounts, view: native ? null : view, sessionScoped: sessionId !== '', now, lowQuotaCooldown: status?.lowQuotaCooldown !== false });
 	const activeAcc = readout.account;
 	const activeAuthRequired = activeAcc ? isAccountCriticalAuth(activeAcc) : false;
 	const health = resolveConsoleHealth(status, now);
@@ -188,10 +190,10 @@ function HeaderBadge({ hostId, sessionId, t }: { hostId: string; sessionId: stri
 				? ` · ${t('header.familyNoAccount', { family: FAMILY_LABEL[readout.family] ?? readout.family })}`
 				: '';
 	const keyCount = status?.geminiKeyPool?.keys.length ?? (status?.geminiApiKey?.configured ? 1 : 0);
-	const badgeTitle = status === null
+	const badgeTitle = native ? t('runtime.native') : status === null
 		? t('header.badgeLoading')
 		: `${t('header.badgeTitle', { count: isKeyTier ? keyCount : accounts.length })}${detail}`;
-	const buttonLabel = status === null
+	const buttonLabel = native ? `AGY · ${t('runtime.native')}` : status === null
 		? 'AGY'
 		: displayAlias ? `AGY · ${displayAlias}` : `AGY (${accounts.length})`;
 	const pctColor = activePct === null ? undefined : readout.stale ? 'var(--agy-text-secondary)' : activePct <= 20 ? '#ef4444' : activePct <= 50 ? '#f59e0b' : '#10b981';
@@ -270,7 +272,7 @@ export function createSessionStatus(locale: LocaleLike, SettingsSection: Setting
 function ConsoleDialogHeading({ t }: { t: (key: any, params?: Record<string, unknown>) => string }): unknown {
 	const { status } = useAgyStatus();
 	const health = resolveConsoleHealth(status);
-	const badgeLabel = health.isReady
+	const badgeLabel = health.state === 'native' ? t('runtime.native') : health.isReady
 		? t('status.ready')
 		: (health.state === 'warn' ? t('status.cooldown') : t('status.needsAuth'));
 	return h('div', { style: { display: 'flex', alignItems: 'center', gap: '8px', minWidth: 0, flexWrap: 'wrap' } },

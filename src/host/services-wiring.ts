@@ -208,6 +208,14 @@ function runAcpAttemptForHost(
   )
 }
 
+type ManagedAdapterServices = {
+  pool: AccountPoolManager
+  geminiKeys: GeminiKeyPoolManager
+  routingBus: RoutingChangeBus
+  quota: QuotaService
+  quotaRefresher: AccountQuotaRefresher
+}
+
 export function createAgyAdapterForHost(opts: {
   ctx: Context
   getConfig: () => PluginConfig
@@ -217,11 +225,6 @@ export function createAgyAdapterForHost(opts: {
   log: (msg: string, level?: 'info' | 'warn') => void
   catalog: ModelCatalog
   store: SessionStore
-  pool: AccountPoolManager
-  geminiKeys: GeminiKeyPoolManager
-  routingBus: RoutingChangeBus
-  quota: QuotaService
-  quotaRefresher: AccountQuotaRefresher
   semaphore: Semaphore
   runs: RunRegistry
   acpPool: AcpSessionPool
@@ -245,8 +248,8 @@ export function createAgyAdapterForHost(opts: {
     tokenSpeed: { lastTps: number | null; avgTps: number | null; outputTokens: number; measuredSteps: number; generatingMs: number }
   }) => void
   onParser: (p: StreamJsonParser) => void
-}): AgyAdapter {
-  const { ctx, getConfig, log, pool, catalog, quota, acpPool, bridgeState, askBridgeState, bridgeSteps } = opts
+} & (ManagedAdapterServices | { pool?: never })): AgyAdapter {
+  const { ctx, getConfig, log, catalog, acpPool, bridgeState, askBridgeState, bridgeSteps } = opts
   const acpMcpCaches = new AcpMcpSessionCaches()
   return new AgyAdapter({
     enterBridgeStep: (options) => {
@@ -268,20 +271,26 @@ export function createAgyAdapterForHost(opts: {
     },
     bindBridgeRoute: (processRoute, stepRoute) => bridgeState.bridge?.bindProcessRoute(processRoute, stepRoute) ?? (() => {}),
     getAskBridge: () => (askBridgeState.server ? { url: askBridgeState.server.url, token: askBridgeState.server.token } : null),
-    getConfig, catalog, store: opts.store, pool, geminiKeys: opts.geminiKeys, routingBus: opts.routingBus, bin: opts.bin,
+    getConfig, catalog, store: opts.store, bin: opts.bin,
     acquire: (signal) => opts.semaphore.acquire(signal),
     log, runs: opts.runs,
     isMirrorToolAvailable: opts.isMirrorToolAvailable,
     getMediaBaseUrl: () => (opts.webServerPort.current ? `http://127.0.0.1:${opts.webServerPort.current}/plugins/agy-link/media` : null),
-    onAccountUsed: (accountId) => { if (!isGeminiKeyAccountId(accountId)) opts.quotaRefresher.trigger(accountId) },
-    ensureFreshToken: (acc) => isGeminiKeyAccountId(acc.id)
-      ? Promise.resolve(true)
-      : prepareAccountTokenForSpawn({ account: acc, quota, poolDir: pool.dir, log, respectExternalSignIn: getConfig().respectExternalSignIn }),
-    refreshQuota: async () => {
-      await quota.refreshAllQuotas(false).catch(() => undefined)
-      await catalog.forceRefreshAndNotify().catch(() => undefined)
-      await catalog.warmAccounts(pool.getAccounts()).catch(() => undefined)
-    },
+    ...(opts.pool ? {
+      pool: opts.pool, geminiKeys: opts.geminiKeys, routingBus: opts.routingBus,
+      onAccountUsed: (accountId: string) => { if (!isGeminiKeyAccountId(accountId)) opts.quotaRefresher.trigger(accountId) },
+      ensureFreshToken: (acc: ManagedAccount) => isGeminiKeyAccountId(acc.id)
+        ? Promise.resolve(true)
+        : prepareAccountTokenForSpawn({ account: acc, quota: opts.quota, poolDir: opts.pool.dir, log, respectExternalSignIn: getConfig().respectExternalSignIn }),
+      refreshQuota: async () => {
+        await opts.quota.refreshAllQuotas(false).catch(() => undefined)
+        await catalog.forceRefreshAndNotify().catch(() => undefined)
+        await catalog.warmAccounts(opts.pool.getAccounts()).catch(() => undefined)
+      },
+      reinstallCredentialSlot: (account: ManagedAccount) => reinstallAccountCredentialSlot({
+        pool: opts.pool, acpPool, getConfig, version: opts.version, log, account,
+      }),
+    } : {}),
     effortUnsupported: opts.effortUnsupported,
     onEffortUnsupported: opts.onEffortUnsupported,
     sessionCwd: opts.sessionWorkspace,
@@ -303,9 +312,6 @@ export function createAgyAdapterForHost(opts: {
     noteAcpReport: (sessionKey, text, seq) => opts.backgroundWakeup.noteAcpReport(sessionKey, text, seq),
     hasPendingHumanSteer: (sessionId) => hasPendingHumanNextStep(ctx, sessionId),
     subscribeHumanSteer: (sessionId, onSteer) => subscribeHumanNextStep(ctx, sessionId, onSteer),
-    reinstallCredentialSlot: (account) => reinstallAccountCredentialSlot({
-      pool, acpPool, getConfig, version: opts.version, log, account,
-    }),
   })
 }
 

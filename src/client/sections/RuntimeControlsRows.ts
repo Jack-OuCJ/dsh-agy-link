@@ -258,6 +258,7 @@ export function renderSyncCustomizationsRow(props: RuntimeControlsProps): unknow
 
 export function RuntimeControlsSection(props: RuntimeControlsProps): unknown {
 	const { t, status, loadingAction, setCfg, exclude } = props;
+	const native = status.runtimeMode === 'official_native';
 	const [agentDraft, setAgentDraft] = useState(status.agent ?? '');
 	useEffect(() => {
 		setAgentDraft(status.agent ?? '');
@@ -274,10 +275,10 @@ export function RuntimeControlsSection(props: RuntimeControlsProps): unknown {
 			loadingAction,
 			setCfg,
 		}),
-		renderTransportRow(props),
-		h(AutoCompactOverrideRow, { ...props }),
-		exclude?.imageTool ? null : renderImageToolRow(props),
-		exclude?.syncCustomizations ? null : renderSyncCustomizationsRow(props),
+		native ? null : renderTransportRow(props),
+		native ? null : h(AutoCompactOverrideRow, { ...props }),
+		native || exclude?.imageTool ? null : renderImageToolRow(props),
+		native || exclude?.syncCustomizations ? null : renderSyncCustomizationsRow(props),
 		boolRow({
 			t,
 			title: t('config.backgroundWakeup'),
@@ -305,7 +306,7 @@ export function RuntimeControlsSection(props: RuntimeControlsProps): unknown {
 				onClick: () => void setCfg('mcpBridgeScope', scope),
 			}, t(scope === 'all' ? 'config.mcpScopeAll' : 'config.mcpScopeHostOnly')))),
 		}) : null,
-		boolRow({
+		native ? null : boolRow({
 			t,
 			title: t('config.mcpSchemaDoctor'),
 			desc: t('config.mcpSchemaDoctorDesc'),
@@ -314,7 +315,7 @@ export function RuntimeControlsSection(props: RuntimeControlsProps): unknown {
 			loadingAction,
 			setCfg,
 		}),
-		boolRow({
+		native ? null : boolRow({
 			t,
 			title: t('config.builtInMediaPreviewOnly'),
 			desc: t('config.builtInMediaPreviewOnlyDesc'),
@@ -332,7 +333,7 @@ export function RuntimeControlsSection(props: RuntimeControlsProps): unknown {
 			loadingAction,
 			setCfg,
 		}),
-		renderAgentRow({ ...props, draft: agentDraft, setDraft: setAgentDraft }),
-		h(AddDirsRow, { ...props }),
+		native ? null : renderAgentRow({ ...props, draft: agentDraft, setDraft: setAgentDraft }),
+		native ? null : h(AddDirsRow, { ...props }),
 	);
 }

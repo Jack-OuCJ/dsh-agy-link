@@ -31,6 +31,15 @@ const EMPTY_REFETCH_MS = 30_000
  */
 const MAX_CACHED_RUNS = 16
 
+// Keep React out of this module. The shared status poll enables the optional
+// attribution route only after the running host has confirmed its mode.
+let enabled = true
+export function setToolSeatsEnabled(next: boolean): void {
+  if (next === enabled) return
+  enabled = next
+  for (const run of runListeners.keys()) emit(run)
+}
+
 function emit(run: string): void {
   for (const listener of [...listeners]) listener()
   const scoped = runListeners.get(run)
@@ -61,7 +70,7 @@ function scheduleScrollFlush(run: string): void {
 }
 
 function fetchRun(run: string): void {
-  if (run === '' || inFlight.has(run)) return
+  if (!enabled || run === '' || inFlight.has(run)) return
   if (isScrollActive()) {
     scheduleScrollFlush(run)
     return
@@ -104,7 +113,7 @@ function fetchRun(run: string): void {
  * @param step - agy step index; `-1` when absent.
  */
 export function toolSeatFor(run: string, step: number): ToolSeatEntry | undefined {
-  if (run === '' || step < 0) return undefined
+  if (!enabled || run === '' || step < 0) return undefined
   const table = runs.get(run)
   const entry = table?.[String(step)]
   if (entry !== undefined) return entry

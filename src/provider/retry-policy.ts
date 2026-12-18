@@ -14,12 +14,15 @@ import { effectiveAccountCreditsAllowed, selectCreditsCandidate } from '../domai
 import { pickAuxFallbackCandidate } from './account-selection.ts'
 import { parseEffortUnsupported, parseModelNotRecognized } from './effort-policy.ts'
 
+type RoutingConfig = Pick<PluginConfig, 'authMode' | 'useG1Credits'> & Partial<Pick<PluginConfig, 'runtimeMode'>>
+
 /** Count distinct routing slots (OAuth pool + L2 credits overage + L3 Gemini keys) capped at 16. */
 export function countRoutingSlots(
   pool: AccountPoolManager | undefined,
   geminiKeys: GeminiKeyPoolManager | undefined,
-  cfg?: Pick<PluginConfig, 'authMode' | 'useG1Credits'>,
+  cfg?: RoutingConfig,
 ): number {
+  if (cfg?.runtimeMode === 'official_native') return 0
   const accounts = pool?.getAccounts() ?? []
   const oauthEnabled = accounts.filter((a) => a.enabled).length
   const hasCreditsFallback = (cfg?.authMode === 'pool_fallback' || cfg?.authMode === 'google_pool')
@@ -55,16 +58,14 @@ export function countRoutingSlots(
 export function providerRetryPolicyFor(
   pool: AccountPoolManager | undefined,
   geminiKeys?: GeminiKeyPoolManager,
-  cfg?: Pick<PluginConfig, 'authMode' | 'useG1Credits'>,
+  cfg?: RoutingConfig,
 ) {
   const totalSlots = countRoutingSlots(pool, geminiKeys, cfg)
   const retryableCodes: string[] = [
     Err.TIMEOUT,
     Err.PROCESS_EXIT,
     Err.INVALID_OUTPUT,
-    Err.RATE_LIMIT,
-    Err.QUOTA,
-    Err.ELIGIBILITY,
+    ...(totalSlots === 0 ? [] : [Err.RATE_LIMIT, Err.QUOTA, Err.ELIGIBILITY]),
     Err.NETWORK,
     Err.OVERLOADED,
   ]
@@ -197,6 +198,10 @@ export async function* streamWithEffortRetry(
   let currentOptions = options
   const isAux = isAuxCall(options)
   const totalSlots = countRoutingSlots(deps.pool, deps.geminiKeys, deps.getConfig?.())
+  if (totalSlots === 0) {
+    yield* deps.streamAttempt(options, false)
+    return
+  }
   const maxAuxHops = Math.min(Math.max(0, totalSlots - 1), 16)
   for (;;) {
     // A refused attempt emits a bare `usage` chunk before its error finish

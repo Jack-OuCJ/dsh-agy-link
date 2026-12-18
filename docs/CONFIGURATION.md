@@ -8,8 +8,25 @@ Resolution order (highest first): `DSH_AGY_*` environment variable → runtime o
 
 ## Basics
 
+### Official CLI login (local fork)
+
+1. Run `agy acp --login` as the OS user running DSH.
+2. In Antigravity settings, choose **Official CLI** and restart DSH. The current mode and background timers remain active until restart.
+3. To avoid starting the pool even once, set `DSH_AGY_RUNTIME_MODE=official_native` before launching DSH. This locks the switch. Remove the variable to use the saved mode on the next restart.
+
+`/agy status` reports the mode and CLI availability, not account eligibility. `/agy models` asks the CLI for the catalog. Enable the MCP bridge to share admitted DSH tools with the ACP session.
+
+DSH keeps its history. Native mode does not import managed ACP conversation IDs. After changing the official CLI login, restart DSH and start a new session.
+
+- Native mode uses ACP with session-scoped MCP. It skips the account pool, private quota endpoints, credential rotation and print-mode fallback.
+- It ignores managed extra directories, custom agents, endpoint overrides, injected settings and API keys. Managed image, translation, side-chat and orchestration controls are unavailable.
+- The standalone image command checks its own environment and saved overrides, not a running host's in-memory setting. Use the same environment for both.
+
+### Managed defaults
+
 | Key | Environment | Default | Description |
 | --- | --- | --- | --- |
+| `runtimeMode` | `DSH_AGY_RUNTIME_MODE` | `managed` | `managed` or `official_native`. Restart required. Invalid mode values or unreadable/malformed overrides block initialization rather than starting the pool. |
 | `enabled` | `DSH_AGY_ENABLED` | `true` | Master switch |
 | `agyBin` | `DSH_AGY_BIN` | `''` (auto-detect) | Path to the `agy` binary |
 | `extraArgs` | `DSH_AGY_EXTRA_ARGS` | `[]` | Extra argv appended to every `agy` spawn (space separated in the env var) |

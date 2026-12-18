@@ -10,6 +10,7 @@
 
 import { renderInline, renderMarkdown } from '../markdown.ts'
 import { h, useEffect, useState } from '../react.ts'
+import { getStatusSnapshot, managedRoutesAvailable, subscribeStatusSnapshot } from '../status.ts'
 import { useOrchestration } from './data.ts'
 import { contextPercent, formatDuration, formatTokens } from './format.ts'
 import type {
@@ -305,7 +306,9 @@ export function OrchestrationUnavailable(props: { onRetry?: () => void } = {}): 
 /** The panel body: one session's orchestration, live while a turn streams. */
 export function OrchestrationPanel(props: OrchestrationPanelProps): unknown {
   const sessionId = typeof props.sessionId === 'string' ? props.sessionId : ''
-  const { snapshot, loaded, unavailable, refresh } = useOrchestration(sessionId)
+  const [enabled, setEnabled] = useState(() => managedRoutesAvailable(getStatusSnapshot()))
+  useEffect(() => subscribeStatusSnapshot(status => setEnabled(managedRoutesAvailable(status))), [])
+  const { snapshot, loaded, unavailable, refresh } = useOrchestration(sessionId, enabled)
   const [now, setNow] = useState(Date.now())
   const live = snapshot?.live === true
 
@@ -380,4 +383,3 @@ export function OrchestrationPanel(props: OrchestrationPanelProps): unknown {
 export function OrchestrationTabTitle(): unknown {
   return h('span', { style: { display: 'inline-flex', alignItems: 'center', gap: '6px' } }, h('span', { style: { color: PLANNER } }, '◈'), h('span', null, '编排'))
 }
-

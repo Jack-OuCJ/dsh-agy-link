@@ -2,6 +2,7 @@ import { isEffortId } from '../../../common/reasoning.ts'
 import { validateHttpBaseUrl } from '../../../common/proxy-validate.ts'
 import { MIN_WARMUP_INTERVAL_HOURS } from '../../../common/timeouts.ts'
 import type { HostServices } from '../../../host/services.ts'
+import type { NativeHostServices } from '../../../host/native-services.ts'
 import { runRoute, sendJson, readBody, methodOf, type RawRes, type RouteRegistrar } from '../respond.ts'
 import { handleGeminiKeyConfig } from './gemini-key-route.ts'
 
@@ -11,6 +12,7 @@ const WARMUP_WINDOWS = new Set(['weekly', '5h', 'both'])
 const TRANSLATE_DISPLAYS = new Set(['card', 'replace'])
 
 const BOOLEAN_KEYS = new Set([
+  'forwardSystemPrompt',
   'enabled', 'sandbox', 'askTool', 'imageTool', 'syncAccountCustomizations', 'backgroundWakeup',
   'mcpBridge', 'mcpSchemaDoctor', 'bootProbeEnabled', 'btwEnabled', 'slashCommandsEnabled', 'tslEnabled', 'cloakSystemPrompt',
   'respectExternalSignIn', 'macFileAuthOnly', 'auxNeutralWorkspace', 'builtInMediaPreviewOnly', 'enhanceMediaLinks',
@@ -53,6 +55,9 @@ const INT_BOUNDS: Record<string, [number, number, string]> = {
 }
 
 export function validateConfigValue(key: string, value: unknown): string | null {
+  if (key === 'runtimeMode') {
+    return value === 'managed' || value === 'official_native' ? null : 'runtimeMode must be managed or official_native'
+  }
   if (key in STRING_ARRAY_LABELS) {
     if (!Array.isArray(value) || !value.every((x) => typeof x === 'string')) {
       return `${key} must be an array of ${STRING_ARRAY_LABELS[key]}`
@@ -146,57 +151,55 @@ export function validateConfigValue(key: string, value: unknown): string | null 
   return null
 }
 
-function handleConfig(services: HostServices, req: unknown, res: unknown): void {
-  const { setOverride, notifyPicker, onConfigWritten } = services
-      runRoute(res, async () => {
-        if (methodOf(req) !== 'POST') {
-          sendJson(res as RawRes, 405, { error: 'POST only' })
-          return
-        }
-        const body = await readBody(req)
-        const key = typeof body.key === 'string' ? body.key : ''
-        const allowed = [
-          'enabled', 'permissionMode', 'sandbox', 'agent', 'agySettings', 'transport', 'imageTool', 'syncAccountCustomizations', 'backgroundWakeup', 'mcpBridge', 'mcpSchemaDoctor', 'mcpBridgeScope', 'mcpConfigScope', 'mcpUseHostToolPolicy', 'mcpAlwaysLoadMaxBytes', 'mcpEagerTools', 'bootProbeEnabled', 'btwEnabled', 'slashCommandsEnabled', 'tslEnabled',
-          'cloakSystemPrompt', 'respectExternalSignIn', 'macFileAuthOnly', 'auxNeutralWorkspace',
-          'defaultModel', 'defaultEffort',
-          'orchestratorPlannerModel', 'orchestratorPlannerEffort', 'orchestratorExecutorModel', 'orchestratorExecutorEffort',
-          'askTool', 'workspaceRoot', 'addDirs', 'hiddenModels',
-          'autoWarmup', 'warmupModels', 'warmupWindows', 'warmupDailyTime', 'warmupTimezone', 'warmupIntervalHours', 'warmupMaxProbesPerRun',
-          'autoTranslate', 'translateDisplay', 'translateModel', 'translateEffort', 'translateTargetLanguage', 'translateMaxChars', 'translateSkipSameModel', 'translateBindConversation', 'translateMinIntervalMs',
-          'imageModel', 'imageEffort', 'imageTimeoutMs', 'imageMaxBytes', 'imageOutputDir', 'imageRetries',
-          'btwModel', 'btwEffort',
-          'showHeaderBadge', 'showTranslateAction', 'showOrchestration', 'nativeSubagents', 'poolWideCatalog', 'selectedModels',
-          'quotaPollIntervalMs', 'promptMaxBytes', 'builtInMediaPreviewOnly', 'enhanceMediaLinks', 'scheduleReleaseSeconds', 'reapStrayAcp',
-          'printTimeout', 'printTimeoutMs', 'agyIdleKillMs', 'agyReaper', 'cloudCodeUrl',
-          'autoCompactOverride', 'useG1Credits', 'lowQuotaCooldown', 'authMode', 'poolFallbackOrder', 'poolSelectionPolicy', 'credentialOrder', 'geminiBaseUrl',
-        ]
-        if (!allowed.includes(key)) {
-          sendJson(res as RawRes, 400, { error: 'key not settable' })
-          return
-        }
-        const validationError = validateConfigValue(key, body.value)
-        if (validationError !== null) {
-          sendJson(res as RawRes, 400, { error: validationError })
-          return
-        }
-        setOverride(key, body.value)
-        onConfigWritten(key, body.value)
-        // Keys that affect the model/effort catalog or scheduler status shown in DSH
-        // must invalidate the host snapshot immediately so changes take effect without restart.
-        if (
-          key === 'hiddenModels'
-          || key === 'selectedModels'
-          || key === 'poolWideCatalog'
-          || key === 'showOrchestration'
-          || key === 'enabled'
-        ) {
-          notifyPicker()
-        }
-        sendJson(res as RawRes, 200, { ok: true, key, value: body.value })
-      })
+const NATIVE_KEYS = new Set([
+  'runtimeMode', 'enabled', 'defaultModel', 'defaultEffort', 'showHeaderBadge', 'enhanceMediaLinks',
+  'mcpBridge', 'mcpBridgeScope', 'forwardSystemPrompt', 'nativeSubagents', 'permissionMode', 'sandbox', 'backgroundWakeup',
+  'selectedModels', 'hiddenModels',
+])
+
+const MANAGED_KEYS = new Set([
+  'runtimeMode', 'enabled', 'permissionMode', 'sandbox', 'agent', 'agySettings', 'transport', 'imageTool',
+  'syncAccountCustomizations', 'backgroundWakeup', 'mcpBridge', 'mcpSchemaDoctor', 'mcpBridgeScope', 'mcpConfigScope',
+  'mcpUseHostToolPolicy', 'mcpAlwaysLoadMaxBytes', 'mcpEagerTools', 'bootProbeEnabled', 'btwEnabled', 'slashCommandsEnabled', 'tslEnabled',
+  'cloakSystemPrompt', 'respectExternalSignIn', 'macFileAuthOnly', 'auxNeutralWorkspace',
+  'defaultModel', 'defaultEffort',
+  'orchestratorPlannerModel', 'orchestratorPlannerEffort', 'orchestratorExecutorModel', 'orchestratorExecutorEffort',
+  'askTool', 'workspaceRoot', 'addDirs', 'hiddenModels',
+  'autoWarmup', 'warmupModels', 'warmupWindows', 'warmupDailyTime', 'warmupTimezone', 'warmupIntervalHours', 'warmupMaxProbesPerRun',
+  'autoTranslate', 'translateDisplay', 'translateModel', 'translateEffort', 'translateTargetLanguage', 'translateMaxChars',
+  'translateSkipSameModel', 'translateBindConversation', 'translateMinIntervalMs',
+  'imageModel', 'imageEffort', 'imageTimeoutMs', 'imageMaxBytes', 'imageOutputDir', 'imageRetries',
+  'btwModel', 'btwEffort',
+  'showHeaderBadge', 'showTranslateAction', 'showOrchestration', 'nativeSubagents', 'poolWideCatalog', 'selectedModels',
+  'quotaPollIntervalMs', 'promptMaxBytes', 'builtInMediaPreviewOnly', 'enhanceMediaLinks', 'scheduleReleaseSeconds', 'reapStrayAcp',
+  'printTimeout', 'printTimeoutMs', 'agyIdleKillMs', 'agyReaper', 'cloudCodeUrl',
+  'autoCompactOverride', 'useG1Credits', 'lowQuotaCooldown', 'authMode', 'poolFallbackOrder', 'poolSelectionPolicy', 'credentialOrder', 'geminiBaseUrl',
+])
+
+function configHandler(services: HostServices | NativeHostServices, allowed: ReadonlySet<string>) {
+  return (req: unknown, res: unknown) => runRoute(res, async () => {
+    if (methodOf(req) !== 'POST') return sendJson(res as RawRes, 405, { error: 'POST only' })
+    const body = await readBody(req)
+    const key = typeof body.key === 'string' ? body.key : ''
+    if (!allowed.has(key)) return sendJson(res as RawRes, 400, { error: 'key not settable' })
+    const error = validateConfigValue(key, body.value)
+    if (error !== null) return sendJson(res as RawRes, 400, { error })
+    if (key === 'runtimeMode' && services.runtimeModeLocked) {
+      return sendJson(res as RawRes, 409, { error: 'runtimeMode is locked by the environment' })
+    }
+    services.setOverride(key, body.value)
+    services.onConfigWritten?.(key, body.value)
+    // Invalidate the picker snapshot for live catalog or scheduler changes.
+    if (['hiddenModels', 'selectedModels', 'poolWideCatalog', 'showOrchestration', 'enabled'].includes(key)) services.notifyPicker()
+    sendJson(res as RawRes, 200, { ok: true, key, value: body.value })
+  })
+}
+
+export function registerNativeConfig(reg: RouteRegistrar, services: NativeHostServices): void {
+  reg({ kind: 'exact', path: '/plugins/agy-link/config', handler: configHandler(services, NATIVE_KEYS) })
 }
 
 export function register(reg: RouteRegistrar, services: HostServices): void {
-  reg({ kind: 'exact', path: '/plugins/agy-link/config', handler: (req, res) => handleConfig(services, req, res) })
+  reg({ kind: 'exact', path: '/plugins/agy-link/config', handler: configHandler(services, MANAGED_KEYS) })
   reg({ kind: 'exact', path: '/plugins/agy-link/config/gemini-key', handler: (req, res) => handleGeminiKeyConfig(services, req, res) })
 }

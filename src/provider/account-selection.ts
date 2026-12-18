@@ -348,6 +348,8 @@ export async function selectSessionAccount(input: AccountSelectionInput): Promis
   if (model === '' && activeModel !== '' && !isAux && sessionKey !== '') {
     deps.syncSessionModel?.(sessionKey, activeModel, reasoningEffort)
   }
+  // No routing tier: even an absent key-pool dependency normally reads disk.
+  if (cfg.runtimeMode === 'official_native') return { account: undefined, family, activeModel }
   const pool = deps.pool
   if (pool !== undefined && !isAux && sessionKey !== '') pruneDeletedSessionBindings(deps, sessionKey)
 
