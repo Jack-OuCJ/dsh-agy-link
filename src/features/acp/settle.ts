@@ -125,6 +125,14 @@ export function extractTrailingAcpBanner(
  * Bounded same-session recovery for empty thinking-only turns, invalid output,
  * and mid-turn transient upstream banners after real progress has already run.
  */
+const MID_TURN_INVALID_ARGUMENT_BANNER = /^⚠\uFE0F?\s*INVALID_ARGUMENT\s*\(code 400\)/i
+
+/** Mid-turn 400 after real output is retryable; the same banner with zero
+ * output stays a non-retryable request/schema error (#402). */
+export function isMidTurnTransientUpstreamBanner(text: string): boolean {
+  return isTransientUpstreamBanner(text) || MID_TURN_INVALID_ARGUMENT_BANNER.test(text.trim())
+}
+
 export async function recoverAcpPromptResult(opts: {
   deps: AttemptDeps
   input: AttemptInput
@@ -152,7 +160,7 @@ export async function recoverAcpPromptResult(opts: {
     readFlags().sawRealOutput &&
     danglingBanner !== null &&
     !signInRequired() &&
-    isTransientUpstreamBanner(danglingBanner) &&
+    isMidTurnTransientUpstreamBanner(danglingBanner) &&
     opts.canRetryTurn()
   ) {
     transientRetries += 1

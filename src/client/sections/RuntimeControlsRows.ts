@@ -306,6 +306,15 @@ export function RuntimeControlsSection(props: RuntimeControlsProps): unknown {
 				onClick: () => void setCfg('mcpBridgeScope', scope),
 			}, t(scope === 'all' ? 'config.mcpScopeAll' : 'config.mcpScopeHostOnly')))),
 		}) : null,
+		!native && status.mcpBridge === true ? boolRow({
+			t,
+			title: t('config.mcpNativeWeb'),
+			desc: t('config.mcpNativeWebDesc'),
+			cfgKey: 'mcpNativeWeb',
+			value: status.mcpNativeWeb === true,
+			loadingAction,
+			setCfg,
+		}) : null,
 		native ? null : boolRow({
 			t,
 			title: t('config.mcpSchemaDoctor'),

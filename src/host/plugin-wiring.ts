@@ -4,12 +4,14 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { PreToolDecision, ToolExecution } from '@deepseek-ai/dsh-tools'
 import { join } from 'node:path'
 import { stateDir } from '../common/config.ts'
+import { GEMINI_APP_PROVIDER_ID } from '../common/gemini-app-types.ts'
 import { AUTH_FAST_REVERIFY_MS } from '../common/pool-types.ts'
 import { PROVIDER_ID } from '../common/types.ts'
 import { agyNotInstalledMessage } from '../provider/call-context.ts'
 import { stopAgyReaper } from '../runtime/agy/reaper.ts'
+import { resolveLightweightNodeRuntime } from '../runtime/agy/node-bin.ts'
 import { agySlashCommandDefinitions } from './agy-slash-commands.ts'
-import { mcpBridgeUserQuestionsOpts, mountAskQuestionBridge } from './ask-bridge-mount.ts'
+import { mcpBridgeUserQuestionsOpts, mountAskQuestionBridge, mountBridgedPlanReviewFix } from './ask-bridge-mount.ts'
 import { defineAgyAskTool } from './ask-tool.ts'
 import { btwCommandDefinition } from './btw-command.ts'
 import { agyCommandDefinition, buildAgyCommandDeps } from './commands.ts'
@@ -21,6 +23,7 @@ import {
   mcpRegistryTargets,
   pruneBridgeRegistryTargets,
   pruneStaleBridgeToolStateCaches,
+  reconcileBridgeScopeRestores,
   registerBridgeMcpConfig,
   retryPendingBridgeRestores,
   sanitizeShimPath,
@@ -41,7 +44,7 @@ import type { HostServices } from './services.ts'
 import type { NativeHostServices } from './native-services.ts'
 import { tslCommandDefinition } from './tsl-command.ts'
 
-const BOOT_PROBE_DELAY_MS = 0
+const BOOT_PROBE_DELAY_MS = 1_500
 const BOOT_PROBE_RETRY_MS = 20_000
 
 /** Mount boot binary/version/catalog probes and periodic catalog refresh. */
@@ -336,6 +339,7 @@ export function mountMcpBridgeController(
     bridgeScript: bridgeScriptPath, askState: services.askBridgeState, getConfig, accountDirs,
     resolveAgent: resolveSessionAgent, activeRun: (id) => adapter.activeRun(id), log,
   })
+  mountBridgedPlanReviewFix(ctx)
   const registryTargets = (cfg: ReturnType<typeof getConfig>): string[] =>
     native ? [] : mcpRegistryTargets(cfg, accountDirs(), isolatedHomeEnv, process.cwd())
 
@@ -343,11 +347,12 @@ export function mountMcpBridgeController(
     if (native) return
     const cur = getConfig()
     const curWant = cur.mcpBridge && cur.enabled
+    const rt = resolveLightweightNodeRuntime()
     syncStandaloneSchemaDoctor(bridgeState, !curWant && cur.enabled ? registryTargets(cur) : [], {
       enabled: cur.enabled && cur.mcpSchemaDoctor && !curWant,
       shimScript: sanitizeShimPath(bridgeScriptPath),
-      nodeBin: process.execPath,
-      isElectron: process.versions.electron !== undefined,
+      nodeBin: rt.nodeBin,
+      isElectron: rt.isElectron,
       log,
     })
   }
@@ -364,6 +369,7 @@ export function mountMcpBridgeController(
           tools: () => (ctx.get('tools') as ToolsServiceLike | undefined),
           readImage: ref => services.readSessionImage(ref),
           allowlist: () => getConfig().mcpToolAllowlist,
+          nativeWeb: () => getConfig().mcpNativeWeb,
           scope: () => getConfig().mcpBridgeScope,
           alwaysLoadMaxBytes: () => getConfig().mcpAlwaysLoadMaxBytes,
           eagerTools: () => getConfig().mcpEagerTools,
@@ -404,8 +410,10 @@ export function mountMcpBridgeController(
     // including while the bridge stays disabled/absent or has no registry
     // targets (registerBridgeMcpConfig, its other retry caller, is skipped
     // then and prune cannot drop our own live-pid entry).
-    if (bridgeState.bridge === null || (want && targets.length === 0)) {
+    if (bridgeState.bridge === null) {
       retryPendingBridgeRestores(bridgeState)
+    } else if (want) {
+      reconcileBridgeScopeRestores(bridgeState, targets)
     }
     if (!want && bridgeState.bridge !== null) {
       void teardownBridgeState(bridgeState).then(() => { if (!isDisposed()) applyStandaloneDoctor() })
@@ -422,28 +430,77 @@ export function mountMcpBridgeController(
   return { syncMcpBridge, askBridge }
 }
 
-export function createAdapterSync(ctx: Context, services: Pick<HostServices, 'getConfig' | 'log' | 'adapter'>): () => void {
+type AdapterHandle = { replace?: (providers: string[]) => void; dispose?: () => void } | null
+
+function syncSingleAdapter(
+  ctx: Context,
+  log: (msg: string, level?: 'info' | 'warn') => void,
+  providerId: string,
+  adapter: unknown,
+  enabled: boolean,
+  current: AdapterHandle,
+): AdapterHandle {
+  if (enabled) {
+    if (current === null) {
+      try {
+        const next = (ctx.llm.registerAdapter([providerId], adapter as never) as unknown as AdapterHandle) ?? {}
+        log('registered provider route: ' + providerId)
+        return next
+      } catch (e) {
+        log(`adapter registration failed (${providerId}): ${String(e)}`)
+        return null
+      }
+    }
+    if (typeof current.replace === 'function') current.replace([providerId])
+    return current
+  }
+  if (current !== null) {
+    if (typeof current.replace === 'function') {
+      current.replace([])
+      return current
+    }
+    if (typeof current.dispose === 'function') {
+      current.dispose()
+      return null
+    }
+  }
+  return current
+}
+
+export function createAdapterSync(ctx: Context, services: HostServices | NativeHostServices): () => void {
   const { getConfig, log, adapter } = services
-  let adapterHandle: { replace?: (providers: string[]) => void; dispose?: () => void } | null = null
+  let agyHandle: AdapterHandle = null
+  let geminiAppHandle: AdapterHandle = null
+  let lastAgyEnabled: boolean | null = null
+  let lastAgyProviderName: string | null = null
+  let lastStandaloneGeminiAppEnabled: boolean | null = null
   return () => {
-    if (getConfig().enabled) {
-      if (adapterHandle === null) {
-        try {
-          adapterHandle = (ctx.llm.registerAdapter([PROVIDER_ID], adapter) as unknown as typeof adapterHandle) ?? {}
-          log('registered provider route: ' + PROVIDER_ID)
-        } catch (e) {
-          log('adapter registration failed: ' + String(e))
-        }
-      } else if (typeof adapterHandle.replace === 'function') {
-        adapterHandle.replace([PROVIDER_ID])
-      }
-    } else if (adapterHandle !== null) {
-      if (typeof adapterHandle.replace === 'function') {
-        adapterHandle.replace([])
-      } else if (typeof adapterHandle.dispose === 'function') {
-        adapterHandle.dispose()
-        adapterHandle = null
-      }
+    const agyEnabled = getConfig().enabled
+    const nextAgyName = agyEnabled ? adapter.providerInfo(PROVIDER_ID).name : null
+    if (agyEnabled !== lastAgyEnabled || nextAgyName !== lastAgyProviderName) {
+      agyHandle = syncSingleAdapter(ctx, log, PROVIDER_ID, adapter, agyEnabled, agyHandle)
+      lastAgyEnabled = agyEnabled
+      lastAgyProviderName = nextAgyName
+    }
+    if (!('geminiApp' in services)) return
+    const { geminiApp } = services
+    // When the unified Antigravity route is enabled, AgyAdapter already owns
+    // active-account model scoping and Gemini App routing — never register a
+    // second simultaneous `gemini-app` provider that would leak Gemini App
+    // models while an Antigravity OAuth account is active (or duplicate them
+    // when Gemini App is active). Only register standalone `gemini-app` if
+    // the Antigravity route itself is disabled.
+    const standaloneGeminiAppEnabled = !agyEnabled && geminiApp.getConfig().enabled
+    if (standaloneGeminiAppEnabled !== lastStandaloneGeminiAppEnabled) {
+      geminiAppHandle = syncSingleAdapter(
+        ctx,
+        log,
+        GEMINI_APP_PROVIDER_ID,
+        geminiApp.adapter,
+        standaloneGeminiAppEnabled,
+        geminiAppHandle,
+      )
+      lastStandaloneGeminiAppEnabled = standaloneGeminiAppEnabled
     }
   }
 }

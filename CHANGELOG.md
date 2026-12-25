@@ -1,5 +1,258 @@
 # Changelog
 
+## 0.6.198 (2026-12-25)
+
+### English
+
+- **Fix(ptc): detect `tools.<name>:` declarations in newer DSH PTC `tools:sdk` format (PR #428, thanks @Ronnoc).** `sdkDeclaresTool()` now also matches line-anchored `tools.<name>: (` / `tools["<name>"]: (` declarations, so PTC tool detection works on newer DSH builds (including `update_goal`, `exit_plan_mode`, `ask_user_question`, and `agy_tool` mirror detection).
+- **Fix(host): strip `callId` from bridged Plan Mode review requests (issue #429, PR #430, thanks @IdLeoO).** Only `agy-mcp-*` `plan-review` intents are cleaned before DSH looks up the plan, so reverse-bridge `exit_plan_mode` no longer shows "无法读取计划 / 未找到这份计划".
+
+### 中文
+
+- **修复(ptc)：识别新版 DSH PTC `tools:sdk` 的 `tools.<name>:` 声明（PR #428，感谢 @Ronnoc）。** `sdkDeclaresTool()` 现在同时匹配行首 `tools.<name>: (` / `tools["<name>"]: (` 声明，避免新 DSH 下 PTC 工具检测失效（影响 `update_goal`、`exit_plan_mode`、`ask_user_question` 与 `agy_tool` 镜像检测）。
+- **修复(host)：从桥接 Plan Mode 审核请求中移除 `callId`（issue #429，PR #430，感谢 @IdLeoO）。** 仅清理 `agy-mcp-*` 的 `plan-review` intent，反向桥调用 `exit_plan_mode` 时不再显示“无法读取计划 / 未找到这份计划”。
+
+## 0.6.197 (2026-12-24)
+
+### English
+
+- **Fix(windows, mcp): keep the sanitize shim's exit clean when it reaps an EOF-ignoring child.** On Windows, the shim terminates the child tree with `taskkill`, which reports exit code 1; the child exit handler then propagated that code even though the shutdown was intentional, failing the EOF-termination contract. A child that exits after the shim has begun shutting down now exits 0, while unexpected child exits still propagate their real code.
+
+### 中文
+
+- **修复(Windows / MCP)：清理拒绝 EOF 的子进程时，sanitize 垫片现在保持干净退出。** Windows 上垫片用 `taskkill` 终止子进程树，后者返回退出码 1；子进程 exit 处理器此前会把该码继续传播，尽管这是主动关闭，导致 EOF 终止契约测试失败。现在只要垫片已进入 shutdown，子进程退出即返回 0；非预期退出仍保留真实退出码。
+
+## 0.6.196 (2026-12-23)
+
+### English
+
+- **Fix(gemini-app): switch the macOS Gemini.app window to Task mode and auto-approve its folder-access card before dispatching the handoff prompt.** A fresh macOS chat opens in Chat mode, where the model never reads `.gemini-handoff/prompt-<jobId>.md` or writes `progress-<jobId>.jsonl`; `watchHandoffJob` then idled for `taskIdleTimeoutMs` (default 300000 ms) and failed the turn with `handoff job … timed out after 300000ms of inactivity`. `buildMacOsDispatchJxa` now presses the composer's Task toggle by its stable `AXIdentifier` (`chat-input-mode-assign`, the unlabeled toggle has no readable AX title/help), verifies `AXSelected` flipped, and raises a clear `UI_SELECTOR_DRIFT` error instead of silently sending in Chat mode. Task mode also asks "Allow Gemini to view and control … folder" in an in-app permission card whose buttons only expose `AXIdentifier` `tab_stop_允许` / `tab_stop_Allow`; while the local watcher runs, `observeTaskEvents` now polls `approvePendingPrompt` (new optional driver hook, implemented by `MacOsGeminiDriver` via `buildMacOsApprovePendingJxa`) and presses that confirm button so the task continues (parity with Windows' `TryApprovePendingAuth`). Added regression tests; opt out with `preferTaskMode: false`.
+
+### 中文
+
+- **修复(gemini-app)：macOS 派发前先切换到 Gemini.app 的任务（Task）模式，并自动允许其文件夹访问授权卡片。** macOS 新对话默认处于 Chat 模式，模型不会读取 `.gemini-handoff/prompt-<jobId>.md`，也不会写 `progress-<jobId>.jsonl`，导致 `watchHandoffJob` 空等 `taskIdleTimeoutMs`（默认 300000 ms）后以 `handoff job … timed out after 300000ms of inactivity` 失败。`buildMacOsDispatchJxa` 现在按稳定的 `AXIdentifier`（`chat-input-mode-assign`，该控件没有可读的 AX 标题/帮助文本）点击输入框的任务切换按钮，确认 `AXSelected` 已切换；若仍停留在 Chat 模式则抛出明确的 `UI_SELECTOR_DRIFT` 错误，而不是静默按 Chat 模式发送。任务模式还会弹出「是否允许 Gemini 查看和控制…文件夹」的应用内授权卡片，其按钮只暴露 `AXIdentifier` `tab_stop_允许` / `tab_stop_Allow`；本地 watcher 运行期间，`observeTaskEvents` 现在轮询 `approvePendingPrompt`（新增的可选 driver 钩子，`MacOsGeminiDriver` 通过 `buildMacOsApprovePendingJxa` 实现）并点击该确认按钮，让任务继续（与 Windows 的 `TryApprovePendingAuth` 对齐）。已补充回归测试；可用 `preferTaskMode: false` 关闭。
+
+## 0.6.195 (2026-12-23)
+
+### English
+
+- **Fix(accounts): default `lowQuotaCooldown` to `false` so accounts rotate on real 429s instead of proactively cooling at 5h ≤ 10% or weekly ≤ 5%.** Updated `defaultConfig().lowQuotaCooldown` to `false`, aligned client UI, `buildSessionView()`, `resolveConsoleHealth()`, and `model-resolution.ts` fallbacks from `!== false` to `=== true` so omitted status fields never flash cooling/amber badges, and synced all 4 locales, `docs/CONFIGURATION.md`, and `.spec/` documentation. Family- and model-level real 429 cooldowns remain active; users who prefer early rotation can still opt in via Settings or `DSH_AGY_LOW_QUOTA_COOLDOWN=1`.
+
+### 中文
+
+- **修复(accounts)：`lowQuotaCooldown`（低额度自动预冷却）默认改为关闭（`false`），持续使用至上游返回真实 429 再切号。** 默认不再在 5 小时额度 ≤ 10% 或周额度 ≤ 5% 时提前冷却；同步将前端 UI、`buildSessionView()`、`resolveConsoleHealth()` 与 `model-resolution.ts` 的缺省语义从 `!== false` 统一为 `=== true`（避免字段缺省时闪现「冷却中」或琥珀色状态），并更新四语言文案、`docs/CONFIGURATION.md` 与 `.spec/` 规格文档。真实族级 / 模型级 429 冷却不受影响，需要提前轮换的用户仍可在设置中开启或设置 `DSH_AGY_LOW_QUOTA_COOLDOWN=1`。
+
+## 0.6.194 (2026-12-22)
+
+### English
+
+- **Perf(host): eliminate synchronous host boot stalls.** Split `undici` into a lazy-loaded `dist/undici-runtime.cjs` chunk via `src/host/undici-runtime.ts` and `src/host/net.ts` (shrinking `dist/index.js` from 1.83 MB to 1.32 MB with zero `UND_ERR_` code and cutting fresh `import()` from ~1.3s to ~57 ms while preserving per-account `accountScope@@effective` connection-pool isolation). Moved macOS `security` keychain repair/purge/provisioning off `runBootHygiene()` into async `runMacKeychainHygieneAsync()` (`src/runtime/agy/keychain-async.ts`) with an mtime/size verification cache (8-account `runBootHygiene()` down from ~1.4s to ~2.6 ms), deduplicated the boot `readAccountCredential()` loop, added `warmSystemProxyAsync()` / `detectSystemProxyNonBlocking()` so `scutil`/`reg`/`gsettings` never block boot or `/status`, and short-circuited `resolveAgyBin()` on the first non-shim executable hit before scanning NVM directories (~38 ms to ~1.2 ms).
+- **Perf(probes & processes): zero-MCP probe homes, orphan-free shim shutdown, and lightweight Node runtime.** Added `prepareZeroMcpProbeEnv()` (`src/runtime/agy/probe-home.ts`) redirecting `HOME`/`USERPROFILE`/`GEMINI_CLI_HOME`/`ANTIGRAVITY_GEMINI_DIR` to a reusable zero-MCP probe home (empty `mcp_config.json`/`hooks.json`, linked `.gemini/antigravity-cli` and macOS `Library`) across `usage`, `/credits`, `models`, `acp` tier probes, and warmup probes so probes no longer fork all user MCP servers and Electron shims (`agy usage` spawns 0 MCP children). Updated `mcp-sanitize-shim.ts` to spawn POSIX children in their own process group and escalate `SIGTERM` → `SIGKILL` (Windows `taskkill /T /F`) after `DSH_MCP_SANITIZE_EOF_GRACE_MS` (default 1000 ms) on stdin EOF/`SIGINT`/`SIGTERM`, eliminating orphan leaks. Added `resolveLightweightNodeRuntime()` (`src/runtime/agy/node-bin.ts`) to prefer system `node >= 18` over full Electron binaries for MCP bridge/doctor/hooks. Also shared non-credential caches (`uv`/`pip`/`npm`/`playwright`/`huggingface`/`XDG_CACHE_HOME`) outside isolated account homes in `isolatedHomeEnv()` and added deferred cleanup of expired `context-transfer/`, `crashes/`, and `diagnostics/`.
+- **Perf(runtime & client): stop boot storms, minify `dist/client.js`, and speed up `/status`, ecosystem sync, and DOM observers.** Passed `isBoot` from `createQuotaPoller` and added `isAccountQuotaFreshForBoot()` in `sweepPoolQuotas()` so the 5s boot sweep skips snapshots fresher than `0.8 * quotaPollIntervalMs` with no elapsed reset boundary; raised default `modelsCacheTtlMs` to 6 hours and `BOOT_PROBE_DELAY_MS` to 1.5s. Enabled `minify: true` on `dist/client.js` (1.03 MB → 657 kB / 193 kB gzip). Optimized `GET /plugins/agy-link/status` with mtime/size-cached Gemini key lookups, single `geminiApp.publicStatus()`, `WeakMap`-memoized `sanitizeCatalogEntries()`, and single `statSync` in `SessionStore` (~10 ms → <0.2 ms in steady state). Extracted `src/features/ecosystem/snapshot.ts` so `syncEcosystemToPool` / `syncEcosystemToPoolAsync` scan and parse primary HOME once per pass. Added targeted `MutationObserver` filters to `compaction`, `mermaid`, `reasoning`, and image mutation handling, and switched `agy-tv-sweep` shimmer to GPU-composited `transform` with `prefers-reduced-motion` support.
+
+### 中文
+
+- **性能(host)：消除宿主启动同步卡顿。** 通过 `src/host/undici-runtime.ts` 与 `src/host/net.ts` 将 `undici` 拆至懒加载 `dist/undici-runtime.cjs`（`dist/index.js` 从 1.83 MB 降至 1.32 MB、`UND_ERR_` 归零，新进程 `import()` 从 ~1.3s 降至 ~57 ms，保留按账号 `accountScope@@effective` 连接池隔离）。将 macOS `security` 钥匙串修复/清理/创建移出 `runBootHygiene()`，改为带 `mtimeMs + size` 验证缓存的异步 `runMacKeychainHygieneAsync()`（`src/runtime/agy/keychain-async.ts`，8 隔离账号 `runBootHygiene()` 从 ~1.4s 降至 ~2.6 ms），移除启动期重复 `readAccountCredential()` 循环；新增 `warmSystemProxyAsync()` 与 `detectSystemProxyNonBlocking()` 避免 `scutil`/`reg`/`gsettings` 阻塞启动与 `/status`；`resolveAgyBin()` 命中首个非 shim 可执行文件即短路返回，不再无条件扫描 NVM 目录（~38 ms 降至 ~1.2 ms）。
+- **性能(探针与进程)：零 MCP 探针目录、MCP shim 孤儿收敛与轻量 Node 运行时。** 新增 `prepareZeroMcpProbeEnv()`（`src/runtime/agy/probe-home.ts`），将 `usage`、`/credits`、`models`、`acp` 档位探针与预热探针的 `HOME`/`USERPROFILE`/`GEMINI_CLI_HOME`/`ANTIGRAVITY_GEMINI_DIR` 指向可复用零 MCP 目录（空 `mcp_config.json`/`hooks.json`，符号链接真实 `.gemini/antigravity-cli` 与 macOS `Library`），避免每次探针拉起全部用户 MCP 与 Electron shim（实测 `agy usage` 为 0 MCP 子进程）。`mcp-sanitize-shim.ts` 在 POSIX 以独立进程组启动子进程，并在 stdin EOF / `SIGINT` / `SIGTERM` 宽限期（`DSH_MCP_SANITIZE_EOF_GRACE_MS`，默认 `1000ms`）后按 `SIGTERM` → `SIGKILL`（Windows 走 `taskkill /T /F`）回收，消除孤儿进程泄漏。新增 `resolveLightweightNodeRuntime()`（`src/runtime/agy/node-bin.ts`），在 Electron 宿主下优先复用系统 `node >= 18`。同时在 `isolatedHomeEnv()` 中共享非凭据缓存（`uv`/`pip`/`npm`/`playwright`/`huggingface`/`XDG_CACHE_HOME`），并在延迟维护中加入过期 `context-transfer/`、`crashes/` 与 `diagnostics/` 清理。
+- **性能(运行时与前端)：抑制启动风暴、压缩 `dist/client.js`，加速 `/status`、生态同步与 DOM 监听。** `createQuotaPoller` 传递 `isBoot` 并在 `sweepPoolQuotas()` 中通过 `isAccountQuotaFreshForBoot()` 跳过 `0.8 * quotaPollIntervalMs` 内仍新鲜且无过期重置边界的账号；默认 `modelsCacheTtlMs` 提至 6 小时，`BOOT_PROBE_DELAY_MS` 设为 `1.5s`。为 `dist/client.js` 开启 `minify: true`（1.03 MB → 657 kB / 193 kB gzip）。优化 `GET /plugins/agy-link/status`（Gemini 密钥 mtime/size 缓存、合并 `geminiApp.publicStatus()`、`WeakMap` 缓存 `sanitizeCatalogEntries()`、`SessionStore` 单 `statSync`，稳态 ~10 ms → <0.2 ms）。新增 `src/features/ecosystem/snapshot.ts` 让生态同步每轮仅扫描并解析一次主 HOME。为 `compaction`、`mermaid`、`reasoning` 与图片监听增加精确 `MutationObserver` 过滤，并将 `agy-tv-sweep` 扫光动画改为 GPU 合成 `transform`（支持 `prefers-reduced-motion`）。
+
+## 0.6.193 (2026-12-22)
+
+### English
+
+- **Fix(client): default `showDecisionChips` off (opt-in) and avoid startup flash.** Because DSH's native `ask_user_question` popup (`askQuestionBridge`) already handles real `agy` questions, injecting Markdown decision chips and `[1][2][3]` ask-lists by default cluttered replies and overlapped native popups. `showDecisionChips` now defaults to `false`, the Settings toggle reflects `status.showDecisionChips === true`, and `mountDecisionChips()` requires an explicit `true` from `/status` so startup and older hosts never flash injected cards.
+- **Fix(client): stop treating `[P0]`/`[P1]`/`[P2]` defect/report lists as interactive ask-lists.** `parseBracketLists()` now rejects duplicate option keys, items containing `<pre>`/`<table>`/`<blockquote>`, explanatory lead-in paragraphs (sharing `EXPLANATORY_LEAD_IN_RE` with legacy decision chips), priority/severity tags (`[P0]–[P9]`, `[S0]–[S9]`) without an explicit question prompt, and non-numeric nested outlines without an explicit question prompt.
+- **Fix(client): align ask-list / question card styles with DSH theme tokens and hide redundant buttons on answered cards.** Replaced hardcoded `#10b981` borders, left accent stripes, and nonexistent `--dsw-alias-bg-l1/l2/hover` variables with DSH's semantic tokens (`--dsw-alias-bg-layer-1/2`, `--dsw-alias-interactive-bg-hover`, `--dsw-alias-state-business-primary`, `--dsw-alias-border-l2/l3`), kept option text selectable, and hid submit/insert buttons in `QuestionCardBody` when `model.output` already contains a settled answer (`A<n>: ...` or JSON `answers`).
+
+### 中文
+
+- **修复(client)：`showDecisionChips` 默认改为关闭（opt-in），并避免启动期闪屏。** DSH 原生 `ask_user_question` 弹窗（`askQuestionBridge`）已接管真实的 `agy` 提问，默认注入 Markdown 决策卡片与 `[1][2][3]` 括号选项条容易造成视觉冗余与误判。现在 `showDecisionChips` 默认 `false`，设置开关以 `status.showDecisionChips === true` 为准，`mountDecisionChips()` 仅在 `/status` 显式返回 `true` 时挂载，避免启动期与旧宿主闪现注入卡片。
+- **修复(client)：不再把 `[P0]`/`[P1]`/`[P2]` 等缺陷/报告列表误判为交互式选项题。** `parseBracketLists()` 现在拒绝重复键、包含 `<pre>`/`<table>`/`<blockquote>` 的条目、说明性/分类引出语后的列表（复用 `EXPLANATORY_LEAD_IN_RE`），以及无明确提问语境时的优先级/严重度标签（`[P0]–[P9]`、`[S0]–[S9]`）和带嵌套子列表的非纯数字大纲。
+- **修复(client)：统一选项条与提问卡片视觉到 DSH 语义主题变量，并在已作答卡片上隐藏多余按钮。** 移除硬编码 `#10b981` 边框、左侧竖条及不存在的 `--dsw-alias-bg-l1/l2/hover` 变量，改用 `--dsw-alias-bg-layer-1/2`、`--dsw-alias-interactive-bg-hover`、`--dsw-alias-state-business-primary` 与 `--dsw-alias-border-l2/l3`，恢复选项内文字可选中；`QuestionCardBody` 在 `model.output` 已包含确定答案（`A<n>: ...` 或 JSON `answers`）时不再重复显示提交/填入按钮。
+
+## 0.6.192 (2026-12-22)
+
+### English
+
+- **Feat(bridge): let agy handle web search and fetch natively (issue #418, PR #419 thanks @WhiteSailLabs).** Adds the `mcpNativeWeb` / `DSH_AGY_MCP_NATIVE_WEB` switch (default off). When enabled, the reverse bridge removes DSH `web_search` and `web_fetch` before tool projection, dispatch and prompt routing, even when they are allowlisted, so agy can use its native web tools; other DSH tools remain bridged, and the live policy notifies connected clients on toggle changes.
+
+### 中文
+
+- **新特性(bridge)：让 agy 原生处理联网搜索与网页抓取（issue #418，PR #419，感谢 @WhiteSailLabs）。** 新增 `mcpNativeWeb` / `DSH_AGY_MCP_NATIVE_WEB` 开关（默认关闭）。开启后，反向桥在工具投影、分发与提示路由前移除 DSH 的 `web_search` 和 `web_fetch`，即使被允许列表放行，agy 也会使用原生网页工具；其它 DSH 工具仍照常桥接，切换时会通知已连接客户端。
+
+## 0.6.191 (2026-12-22)
+
+### English
+
+- **Feat(policy): enforce the MITNC-1.0 Anthropic/Claude opt-out in code and in the repo shield (ref v2ex.com/t/1266216).** The repository now ships the full shield set — `CLAUDE.md`, `.claude/settings.json` (denies Read/Edit/Bash/WebFetch/Glob/Grep and `exit 2`s every `UserPromptSubmit`/`PreToolUse` hook), `.claudeignore`, `robots.txt` (ClaudeBot / Claude-SearchBot / Claude-User / Claude-Web / anthropic-ai), `.well-known/tdmrep.json` (`tdm-reservation: 1`), and a `no-claude/guard@v1` CI job that fails PRs carrying Claude attribution or missing shield files. The plugin itself now enforces the policy at runtime: `src/host/mcp-anthropic-guard.ts` answers Anthropic/Claude user agents (and `Signature-Agent` values) with `451 Unavailable For Legal Reasons` + `TDM-Reservation: 1` + `X-Robots-Tag: noai` **before** bearer auth on the loopback MCP bridge and before the auth/origin guards on `/plugins/agy-link/*`. Non-Anthropic clients (`agy`, DSH's own UI, curl, node) are untouched; Anthropic IP ranges are deliberately not blocked (shared GCP space). See `docs/NO-ANTHROPIC.md`.
+- **Fix(warmup): prune the durable history with the recording clock (issue #418).** `WarmupHistoryStore.save()` pruned with `Date.now()`, so a schedule anchor recorded at a synthetic/past timestamp vanished once real time moved 30 days past it and the daily warmup silently re-fired. `record()` now passes its own clock through to pruning.
+
+### 中文
+
+- **特性(policy)：把 MITNC-1.0 的 Anthropic / Claude 排除条款落到代码与仓库盾上（参考 v2ex.com/t/1266216）。** 仓库现在带齐整套盾：`CLAUDE.md`、`.claude/settings.json`（拒绝 Read/Edit/Bash/WebFetch/Glob/Grep，并在 `UserPromptSubmit` 与每个 `PreToolUse` 直接 `exit 2`）、`.claudeignore`、`robots.txt`（ClaudeBot / Claude-SearchBot / Claude-User / Claude-Web / anthropic-ai）、`.well-known/tdmrep.json`（`tdm-reservation: 1`），以及 `no-claude/guard@v1` CI 任务（PR 带 Claude 署名或缺盾文件即失败）。插件本身也在运行时执行该政策：`src/host/mcp-anthropic-guard.ts` 对 Anthropic/Claude 的 User-Agent（及 `Signature-Agent`）返回 `451 Unavailable For Legal Reasons` + `TDM-Reservation: 1` + `X-Robots-Tag: noai`，且发生在 loopback MCP 桥的 Bearer 鉴权之前、`/plugins/agy-link/*` 的鉴权/同源守卫之前。非 Anthropic 客户端（`agy`、DSH 自身 UI、curl、node）完全不受影响；**不封锁** Anthropic 的 IP 段（共享 GCP 段会误伤正常流量）。详见 `docs/NO-ANTHROPIC.md`。
+- **修复(warmup)：持久历史按记录时钟裁剪（issue #418）。** `WarmupHistoryStore.save()` 之前用 `Date.now()` 裁剪，导致以合成/过去时间戳写入的调度锚点一旦被真实时间超过 30 天就被删掉，每日预热会静默重复触发。`record()` 现在把自己的时钟传给裁剪逻辑。
+
+## 0.6.190 (2026-12-21)
+
+### English
+
+- **Fix(client): stop treating explanatory lists and non-final sections as Markdown decision quick-fill chips (issue #414, PR #416 thanks @sergiobuilds).** Legacy decision-chip detection now requires explicit decision phrasing/prompt punctuation, skips explanatory lead-in paragraphs and declarative prose, stops sibling scanning at `<hr>`/headings/non-prompt paragraphs, and attaches cards only to the final decision block while tearing down stale earlier cards during streaming.
+
+### 中文
+
+- **修复(client)：避免把解释性列表和非最终段落误判为 Markdown 决策快速填入卡片（issue #414，PR #416，感谢 @sergiobuilds）。** 旧版决策芯片检测现在要求明确的决策措辞/提示标点，跳过解释性引导段与陈述式散文，遇到 `<hr>`/标题/非提示段落即停止扫描，仅在最终决策块注入卡片，并在流式阶段清理更早的过期卡片。
+
+## 0.6.189 (2026-12-21)
+
+### English
+
+- **Fix(acp): arm one-shot `schedule` release when agy keeps the call `in_progress` (PR #415, thanks @GUODnuli).** agy 1.6.x can keep a one-shot `schedule(DurationSeconds)` tool call in `in_progress` until the timer expires and emit a background-task handoff update with a display title. The turn previously stayed stuck because the handoff text was treated as generic background work, the schedule only completed on `status === completed`, and renamed updates lost the tracked `toolCallId`. Schedule updates are now tracked by id regardless of title, a started non-pending one-shot schedule is armed on handoff text or when the model resumes streaming, and the handoff regex is skipped only for those tracked one-shot schedules. Cron, daemon, subagent and backgrounded-command work still blocks early release, and failed/pending schedules are not armed.
+
+### 中文
+
+- **修复(ACP)：agy 将一次性 `schedule` 保持为 `in_progress` 时仍能正确武装延迟释放（PR #415，感谢 @GUODnuli）。** agy 1.6.x 可能让一次性 `schedule(DurationSeconds)` 工具调用在计时器到期前一直保持 `in_progress`，并发出带显示标题的后台任务交接更新。此前交接文本被当作普通后台工作、schedule 仅在 `status === completed` 时完成、改名更新又丢失已跟踪的 `toolCallId`，导致回合卡住。现在 schedule 更新按 id 跟踪而不依赖标题；已开始且非 pending 的一次性 schedule 在交接文本或模型恢复流式输出时即视为已武装；仅对这类已跟踪的一次性 schedule 跳过交接正则。Cron、daemon、子代理和后台命令仍会阻止提前释放，失败或 pending 的 schedule 不会被武装。
+
+## 0.6.188 (2026-12-21)
+
+### English
+
+- **Fix(acp): fail closed when an empty `session/load` cannot confirm closing the unrestored session (issue #412, thanks @Sheldon-Bacchus).** `restoreAcpSession()` previously caught a non-auth `closeSession()` error in the surrounding load handler and returned `null`, making an unconfirmed close indistinguishable from a failed load. A dedicated `closingUnrestoredSession` flag now rethrows that error so callers do not create a replacement while the previous session may still be alive.
+- **Fix(test): normalize the Windows temp-root casing in the transfer-root suite (issue #413).** The test now derives `home` from `realpathSync(mkdtempSync(...))`, so junction targets and `stateDir()` comparisons use the filesystem's canonical casing on machines where `tmpdir()` reports `Temp` and `realpath` reports `temp`.
+
+### 中文
+
+- **修复(ACP)：空 `session/load` 无法确认关闭未恢复会话时失败关闭（issue #412，感谢 @Sheldon-Bacchus）。** `restoreAcpSession()` 此前会把非鉴权的 `closeSession()` 错误交给外层 load 处理器捕获并返回 `null`，使“关闭未确认”与“load 失败”无法区分。现在用独立的 `closingUnrestoredSession` 标记重新抛出该错误，避免旧会话可能仍存活时创建替代会话。
+- **修复(测试)：统一 transfer-root 套件在 Windows 上的临时根目录大小写（issue #413）。** 测试现在通过 `realpathSync(mkdtempSync(...))` 得到 `home`，使 junction 目标与 `stateDir()` 比较使用文件系统的规范大小写，覆盖 `tmpdir()` 返回 `Temp` 而 `realpath` 返回 `temp` 的机器。
+
+## 0.6.187 (2026-12-21)
+
+### English
+
+- **Perf(provider): skip the synchronous conversations-directory snapshot when `createAttemptRecorder()` already knows the conversation id (issue #410).** A known initial binding id (ACP reuse / CLI `--resume`) no longer scans the conversations directory on every attempt; omitted/empty ids keep the snapshot-based discovery fallback, and authoritative `init`/`result` conversation ids still override the initial id.
+- **Fix(acp): fall back to the detected system proxy when the ACP spawn env has none (issue #409).** GUI-launched hosts often lack shell proxy variables. `applySystemProxyFallback()` injects the detected proxy only when no `HTTP(S)_PROXY`/`ALL_PROXY` variant is set, appends loopback hosts to `NO_PROXY`, folds Windows casing, logs a detection failure at most once, and otherwise preserves the inherited environment.
+- **Fix(agy-db): stop the 500ms negative cache from eating WAL-lagged tool args and thoughts (issue #408).** `readFullToolArgs()` / `readStepThoughts()` accept `forceRefresh` (bypasses only the negative cache; positive hits still return immediately), and the new `StepFieldRetry` coalesces concurrent reads per `(conversation, step, field)`, waits 40-120ms, and retries with `forceRefresh`, budgeted per phase (ACTIVE 1-2, DONE 3-4, final 8 attempts).
+- **Fix(credentials): adopt a same-email consumer desktop re-login into the primary cache on Windows (issue #407).** With `respectExternalSignIn: true`, `resolvePrimaryCredentialAt()` now reconciles a fresher same-email consumer grant from the credential slot (explicit `consumer`/`oauth-personal` auth method, refresh token present, exact lowercased email match, never non-consumer/GCP), writes the primary cache, updates the last-installed fingerprint and clears a stale `authRequired`.
+- **Fix(mcp): make an unbound `/tools` inspectable (issue #403).** The agy-facing answer keeps `tools: []` + `reason: "no-step-binding"` and adds a read-only `diagnostic` (`session`, `scope`, `allowlist`, `registry: { count, tools }`) projected from the live registry without executing tools, minting routes or taking leases; the payload is capped at 256 KiB (drops `inputSchema`, then entries, and flags `truncated`).
+- **Feat(client): `showDecisionChips` opt-out toggle (issue #404).** New `DSH_AGY_SHOW_DECISION_CHIPS` setting under Settings → Antigravity. When false, `installDecisionChips()` is never mounted (no MutationObserver/scroll scanning/DOM injection), already-injected `.agy-decision-container`/`.agy-asklist-bar` cards are removed live, and native `ask_user_question` cards are untouched.
+- **Also**: `AgyAdapter` delegates Gemini-family turns to the Gemini App channel while `GeminiAppConfig.active` owns the route, the console model catalog now shares the real Gemini App lineup (`hydrogen`/`neon`/`carbon`), and the macOS driver uses the native Accessibility bridge.
+
+### 中文
+
+- **性能(provider)：`createAttemptRecorder()` 已知会话 id 时跳过同步 conversations 目录扫描（issue #410）。** ACP 复用或 CLI `--resume` 已提供初始会话 id 时不再每轮扫描目录；省略/空 id 仍保留基于快照的新库发现回退，事件流中的 `init`/`result` 权威会话 id 仍可覆盖初始值。
+- **修复(acp)：ACP 子进程 env 无代理变量时回退到系统检测代理（issue #409）。** GUI 启动的宿主常常没有 shell 代理变量。`applySystemProxyFallback()` 仅在没有任何 `HTTP(S)_PROXY` / `ALL_PROXY` 变体时注入检测到的代理，追加环回地址到 `NO_PROXY`，Windows 下折叠大小写，检测失败最多记录一次，否则原样保留继承环境，避免把本地 MCP/媒体环回流量也送进外部代理。
+- **修复(agy-db)：500ms 负缓存不再吃掉 WAL 尚未落盘的工具参数与思考文本（issue #408）。** `readFullToolArgs()` / `readStepThoughts()` 新增 `forceRefresh`（只绕过负缓存，正命中仍直接返回）；新增 `StepFieldRetry` 按 `(conversation, step, field)` 合并并发读取，等待 40–120ms 后带 `forceRefresh` 重试，并按 phase 限定预算（ACTIVE 1–2、DONE 3–4、final 8 次）。
+- **修复(credentials)：Windows 下自动采纳同邮箱消费者桌面重登到主账号缓存（issue #407）。** `respectExternalSignIn: true` 时，`resolvePrimaryCredentialAt()` 在返回陈旧缓存前检查凭据槽：仅当 grant 更新、双方都不是非消费者/GCP、`refresh_token` 非空、`auth_method` 显式为 `consumer`/`oauth-personal`、且槽内邮箱与主账号完全一致（小写）时才采纳，随后写回主缓存、更新 last-installed 指纹并清除残留 `authRequired`。
+- **修复(mcp)：未绑定路由的 `/tools` 可被只读诊断（issue #403）。** 对 agy 的响应保持 `tools: []` + `reason: "no-step-binding"`，新增只读 `diagnostic`（`session`、`scope`、`allowlist`、`registry: { count, tools }`），直接投影运行时注册表，不执行工具、不创建路由/租约；payload 上限 256 KiB（先丢 `inputSchema`，再截断条目并置 `truncated`）。
+- **特性(client)：`showDecisionChips` 隐藏开关（issue #404）。** 设置 → Antigravity 新增开关（环境变量 `DSH_AGY_SHOW_DECISION_CHIPS`）。关闭后不再挂载 `installDecisionChips()`（无 MutationObserver / 滚动扫描 / DOM 注入），并即时移除已注入的 `.agy-decision-container` / `.agy-asklist-bar`；原生 `ask_user_question` 卡片不受影响。
+- **另**：`GeminiAppConfig.active` 归属 Gemini 家族时，`AgyAdapter` 把对话委托给 Gemini App 通道；控制台模型目录复用真实桌面模型（`hydrogen`/`neon`/`carbon`）；macOS 驱动使用原生辅助功能桥。
+
+## 0.6.186 (2026-12-21)
+
+### English
+
+- **Perf(provider): skip the synchronous conversations-directory snapshot when `createAttemptRecorder()` already knows the conversation id (issue #410).** With a known initial binding id (ACP reuse or CLI resume), `snapshotConversations()` is no longer called on every attempt; omitted/empty ids retain the snapshot-based discovery fallback, and authoritative `init`/`result` conversation ids still override the initial id.
+
+### 中文
+
+- **性能(provider)：`createAttemptRecorder()` 已知会话 id 时跳过同步 conversations 目录扫描（issue #410）。** ACP 复用或 CLI resume 已提供初始会话 id 时不再每轮调用 `snapshotConversations()`；省略/空 id 仍保留基于快照的新库发现回退，事件流中的 `init`/`result` 权威会话 id 仍可覆盖初始值。
+
+## 0.6.185 (2026-12-20)
+
+### English
+
+- **Fix(acp): retry mid-turn `INVALID_ARGUMENT (code 400)` banners after real output and surface an error if retries are exhausted (issue #402).** The banner is now recognized as an agy failure banner but remains non-transient for zero-output/immediate request or schema failures, so those still fail without retry. Only the ACP mid-turn recovery path treats a 400 banner after `sawRealOutput` as transient (same bounded 2-retry loop as the other upstream banners), preventing silent completed empty turns.
+
+### 中文
+
+- **修复(acp)：`INVALID_ARGUMENT (code 400)` 在已有真实输出后按 mid-turn 上游瞬态错误重试，重试耗尽则显式报错（issue #402）。** 该横幅现在会被识别为 agy 失败横幅，但对零输出/即时的请求或 schema 错误仍保持非瞬态、不重试；只有 ACP mid-turn 恢复路径会在 `sawRealOutput` 为真时将其按瞬态处理（沿用其它上游横幅的有界 2 次重试），避免静默结束为空 completed 回合。
+
+## 0.6.184 (2026-12-20)
+
+### English
+
+- **Fix(bridge): resolve dynamically loaded MCP tools by their original DSH name when AGY calls the pre-compression name (issue #399).** The stdio bridge now falls back from the advertised `name` to `_dshName` when resolving `tools/call`, so `load_tools` catalogs that still return the original long names (e.g. Notion `notion-create-file-upload`) work after dynamic loading while the 64-character advertised alias remains in place. Unloaded/revoked tools are still rejected by the host's step/scope/allowlist checks.
+
+### 中文
+
+- **修复(bridge)：当 AGY 使用压缩前名称调用动态加载的 MCP 工具时，按原始 DSH 名称解析（issue #399）。** stdio bridge 的 `tools/call` 解析现在从对外公布的 `name` 回退匹配 `_dshName`，因此 `load_tools` 返回原始长名称（如 Notion `notion-create-file-upload`）时可在动态加载后正常调用，同时仍保持 64 字符的对外别名；未加载/已撤销工具仍会经过宿主 step/scope/allowlist 准入检查并被拒绝。
+
+## 0.6.183 (2026-12-20)
+
+### English
+
+- **Fix(client,mapper): unify all multimedia and local file previews into the DSH native right sidebar and align icons, context menus, and file-location actions with DSH native UI.**
+  - Fix `splitPendingMarkdownLink()` buffering across streamed chunks (including trailing `]` / inline `[` / `![`, `<file://...>`, and `file://localhost/...`) so adjacent local file/image links no longer bypass `normalizeFileLinks()` or render with external globe icons.
+  - Add `src/client/images/native-bridge.ts` to bridge DSH native `sessions`, `contextMenus`, `desktopFiles.open`, and 16x16 native file-type icons; route all local image/video/audio/file/toolview/embed clicks into DSH's right sidebar via `openMediaInSidebarOrFallback()` (falling back to lightbox/inline audio only when the sidebar is absent).
+  - Remove redundant inline `[预览]`/`[播放]`/`[试听]` chips, pre-mounted audio cards, and duplicate `.agy-sidebar-media-bar` toolbar; delegate right-click menus (`file` / `image`) and "Show file location" to DSH native `PreviewFrame` / `desktopFiles`; add `.avif` support to sidebar compat previewer and align sidebar styles to DSH `TextPreview` / `ImageBody` / `LoadingIndicator` tokens.
+- **Feat(gemini-app,orchestrator): gate Gemini App as an experimental opt-in channel, add unified multi-credential pool ordering, and align `agy 1.6.1` Orchestrator settings.**
+  - Gate the Gemini App desktop channel behind **Experimental features** (off by default, hiding cards/entry points and avoiding host probes while disabled), with Windows isolated background desktop (`DshGeminiBg`), native UIA turn/thinking/usage integration, `--user-data-dir` multi-profile isolation, unified `credentialOrder` drag-and-drop reordering across OAuth / Gemini Key / Gemini App, and `hiddenModels`-first catalog visibility persistence.
+  - Update Orchestrator Planner/Executor settings UI to display concrete `agy 1.6.1` defaults on the "Default" option and materialize the default model ID when changing effort directly.
+  - Fix cross-platform Gemini App service/contract tests on Linux CI (`platform` injection + `detectedDriverKind` registration) and Windows `LOCALAPPDATA` isolation in `agy-bin-cache-heal.test.ts`.
+
+### 中文
+
+- **修复(client,mapper)：将全部多媒体与本地文件预览统一收敛到 DSH 原生右侧栏，并对齐原生图标、右键菜单与「显示文件位置」。**
+  - 修复 `splitPendingMarkdownLink()` 在流式分块边界的暂存逻辑（覆盖尾部 `]`、行内未闭合 `[` / `![`、`<file://...>` 与 `file://localhost/...`），避免相邻本地文件/图片链接绕过 `normalizeFileLinks()` 后渲染成外链地球图标。
+  - 新增 `src/client/images/native-bridge.ts` 桥接 DSH 原生 `sessions`、`contextMenus`、`desktopFiles.open` 与 16x16 原生文件类型图标；将本地图片/视频/音频/文件、toolview 缩略图与 `<agent-embed>` 点击统一经 `openMediaInSidebarOrFallback()` 打开右侧栏（仅在无右侧栏时回退灯箱/内联音频）。
+  - 移除冗余的 `[预览]`/`[播放]`/`[试听]` 胶囊、前置音频卡片与重复的 `.agy-sidebar-media-bar` 工具栏；右键菜单（`file` / `image`）与「显示文件位置」委托 DSH 原生 `PreviewFrame` / `desktopFiles`；侧栏兼容预览器补齐 `.avif` 支持并对齐 DSH `TextPreview` / `ImageBody` / `LoadingIndicator` 视觉令牌。
+- **新特性(gemini-app,orchestrator)：将 Gemini App 桌面端收敛为默认关闭的实验性通道、支持统一多凭证池混排，并对齐 `agy 1.6.1` Orchestrator 设置。**
+  - 将 Gemini App 桌面端通道纳入**实验性功能**开关（默认关闭，关闭期间隐藏卡片/添加入口且不触发宿主探测），包含 Windows 隔离后台桌面（`DshGeminiBg`）、原生 UIA 对话/思考/用量集成、`--user-data-dir` 多实例隔离、跨 OAuth / Gemini Key / Gemini App 的统一 `credentialOrder` 拖动排序，以及基于 `hiddenModels` 优先的目录可见性持久化。
+  - 更新 Orchestrator 规划（Planner）/ 执行（Executor）设置项，在「默认」选项直接展示 `agy 1.6.1` 具体默认模型与思考档位，并在默认态直接调整档位时自动落盘默认模型 ID。
+  - 修复 Linux CI 下跨平台 Gemini App 服务/契约测试（注入 `platform` 并按 `detectedDriverKind` 注册驱动），以及 Windows 下 `agy-bin-cache-heal.test.ts` 的 `LOCALAPPDATA` 隔离与临时目录清理。
+
+
+## 0.6.182 (2026-12-19)
+
+### English
+
+- **Fix(acp): prevent `bg-hold` silent-wave completion from ending a turn after an autonomous tool when the next PLANNER_RESPONSE TTFT exceeds `autonomousTextQuietMs` (issue #397).** A wave that has run any autonomous tool no longer qualifies for the 3.5 s text-quiet `silentWaveDone` path; it must settle via transcript completion, ACP text/usage completion, idle/turn caps, or process exit. This stops stale pre-hold `end_turn` results from being returned as empty completed assistant messages while agy continues working, and resets the per-wave tool flag on every wave boundary.
+
+### 中文
+
+- **修复(acp)：避免 `bg-hold` 的 silent-wave 在自动工具执行后、下一轮 PLANNER_RESPONSE TTFT 超过 `autonomousTextQuietMs` 时提前结束回合（issue #397）。** 只要本波执行过任何 autonomous tool，就不再走 3.5 秒静默的 `silentWaveDone` 路径，必须由 transcript 完成、ACP 文本/usage 完成、idle/turn cap 或进程退出结算；避免返回 async hold 前的陈旧 `end_turn` 而把 agy 仍在执行的后台步骤记录成空 completed 回合，并在每次 wave 边界重置工具标记。
+
+## 0.6.181 (2026-12-19)
+
+### English
+
+- **Feat(models): default to Gemini Helium and fall back to Gemini 4 Hydrogen (PR #396, thanks @Ronnoc).** `agy 1.5.25+` lists `gemini-helium` (low/medium/high/xhigh) ahead of Hydrogen, so the plugin's default Gemini pick — translation, warmup, image auto-selection, `/atw`, `/btw`, and background/cross-family fallbacks — now prefers Helium and falls back to Hydrogen when the discovered catalog or account does not offer it. Explicit user model choices are preserved. Warmup recognizes Hydrogen-only accounts so they are still probed with Hydrogen instead of being parked, and plan-tier/quota checks accept Helium's description label. Orchestrator roles and the Gemini App lineup are unchanged.
+
+### 中文
+
+- **新特性(模型)：默认切换到 Gemini Helium，并回退到 Gemini 4 Hydrogen（PR #396，感谢 @Ronnoc）。** `agy 1.5.25+` 在 Hydrogen 之前列出 `gemini-helium`（low/medium/high/xhigh），因此插件的默认 Gemini 选择——翻译、预热、生图自动选型、`/atw`、`/btw` 以及后台/跨族兜底——现在优先使用 Helium；若发现目录或账号不提供 Helium，则回退到 Hydrogen。用户显式设置的模型保持不变。预热能识别仅列出 Hydrogen 的账号，继续用 Hydrogen 探测而不会误停车；套餐/配额描述判定也接受 Helium 标签。Orchestrator 角色与 Gemini App 阵容未改动。
+
+## 0.6.180 (2026-12-18)
+
+### English
+
+- **Fix(client): support DSH 0.3.0 CSS module hash-prefix markdown classes (PR #392, thanks @bslab-cn).** Ask-list decision cards and image alt-span scanning now match `_8_ESW_markdown` / `nPIxmG_markdown _8_ESW_compact` containers while still excluding non-conversation `markdownPayload` classes.
+- **Feat(client): support alphanumeric ask-list option labels while ignoring checkboxes (PR #393, thanks @bslab-cn).** `[A]`, `[B]`, `[3a]`, `[b2]`, and full-width `【C2】` labels are recognized as ask-list options, while `[x]`, `[X]`, and `[ ]` markdown checkboxes are left untouched.
+- **Feat(ecosystem): safely follow in-home rule symlinks during pool sync (PR #394, thanks @bslab-cn).** Rule allowlist files that are symlinks are synced when the resolved realpath stays inside the primary root, is a regular file, and is not sensitive; out-of-root and sensitive symlink targets remain blocked.
+
+### 中文
+
+- **修复(client)：支持 DSH 0.3.0 CSS module 哈希前缀的 markdown 类名（PR #392，感谢 @bslab-cn）。** 决策卡与图片 alt-span 扫描现在能识别 `_8_ESW_markdown` / `nPIxmG_markdown _8_ESW_compact` 容器，同时仍排除非会话 `markdownPayload` 类。
+- **功能(client)：支持字母数字 ask-list 选项标签并忽略复选框（PR #393，感谢 @bslab-cn）。** 识别 `[A]`、`[B]`、`[3a]`、`[b2]` 及全角 `【C2】`，同时不改动 `[x]`、`[X]`、`[ ]` markdown 复选框。
+- **功能(ecosystem)：池同步时安全跟随主目录内规则符号链接（PR #394，感谢 @bslab-cn）。** 当解析后的真实路径位于主根、为普通文件且不敏感时才同步规则白名单文件，越界或敏感符号链接目标保持禁止。
+
+### English
+
+- **Feat(gemini-app): real macOS Gemini.app driver, single-owner Gemini routing, and one model lineup.** The macOS driver no longer shells out to a `cua-driver` binary that never existed: it reads the true bundle id (`com.google.GeminiMacOS`) and app version via `defaults`, and drives the live window through the system `osascript` Accessibility bridge (probe composer/model/connected folder, open a new task, set the composer `AXValue`, press 发送, press 停止). `probeCapabilities()` now reports `appRunning` / `accessibilityGranted` / `appVersion` / `activeModel` / `connectedFolder` / `detectedAccountHint` / `diagnosticError`, and the console card renders that live state instead of a hardcoded "就绪"; a disconnected desktop shows `未连接桌面端` with the real diagnostic and can never claim 当前使用.
+- **Fix(gemini-app): "当前使用" is exclusive across the OAuth pool and the Gemini App channel.** `GeminiAppConfig.active` is the single Gemini-family ownership flag: **设为当前** on a Gemini App card claims it, making an OAuth account active (`/pool/set-active`) or disabling the channel clears it, and `AccountsPanel` hides the OAuth Gemini 当前使用/pin while the channel owns the route. While it is set, `AgyAdapter.stream()` delegates Gemini-family chat turns to `GeminiTaskAdapter` instead of spawning the `agy` CLI, so the card and the conversation finally agree.
+- **Fix(gemini-app): correct, shared model lineup.** The provider advertised a non-existent `gemini-4-argon` desktop model. `src/common/gemini-app-models.ts` is now the only source (`gemini-4-hydrogen` / `gemini-4-neon` / `gemini-4-carbon`, with the app's own role labels), consumed by the adapter, the console model catalog and the dispatch guard.
+- **Fix(gemini-app): one stable handoff directory per workspace.** `.gemini-handoff/<jobId>/` made Gemini.app raise a folder-access dialog for every task. Jobs now share `<workdir>/.gemini-handoff/` with job-scoped file names (`prompt-<job>.md`, `progress-<job>.jsonl`, `result-<job>.md`); `cleanupHandoffJob()` removes only that job's files. The folder permission is therefore asked once per workspace.
+- **Fix(gemini-app): local account hint is no longer dressed up as an email.** The badge reads `本机账号 user1 (q***19)` (Gemini.app's local slot plus its own redacted hint) and explains that the real address is encrypted by the app; an explicit email can still be entered in the add form.
+- **Fix(client): `OverflowMenu` and the inline editor are shared primitives** used by OAuth cards, Gemini Key cards and Gemini App cards, so per-card action menus stop diverging.
+
+### 中文
+
+- **特性(gemini-app)：macOS 驱动真正打通 Gemini.app、Gemini 路线单一归属、模型列表单一真源。** macOS 驱动不再调用本机根本不存在的 `cua-driver`：改为读取真实 bundle id（`com.google.GeminiMacOS`）与版本号（`defaults`），并通过系统自带 `osascript` 辅助功能桥真实操作运行中的窗口（探测输入框/模型/已挂载目录、发起新对话、写入 `AXValue`、点「发送」、点「停止」）。`probeCapabilities()` 现在返回 `appRunning` / `accessibilityGranted` / `appVersion` / `activeModel` / `connectedFolder` / `detectedAccountHint` / `diagnosticError`，控制台卡片据此渲染真实状态而不是写死的「就绪」；桌面端不可用时显示「未连接桌面端」与真实诊断，且绝不会误标「当前使用」。
+- **修复(gemini-app)：「当前使用」在 OAuth 账号池与 Gemini App 通道之间互斥。** 新增 `GeminiAppConfig.active` 作为 Gemini 家族唯一归属标记：Gemini App 卡片点「设为当前」即接管，OAuth 账号被设为当前（`/pool/set-active`）或通道关闭时自动清除；归属通道时 `AccountsPanel` 隐藏 OAuth 的 Gemini「当前使用」与 pin。归属期间 `AgyAdapter.stream()` 把 Gemini 家族回合委托给 `GeminiTaskAdapter`，不再启动 `agy` CLI，卡片与会话终于一致。
+- **修复(gemini-app)：模型列表修正并统一复用。** 之前 provider 宣告了桌面端并不存在的 `gemini-4-argon`。现在 `src/common/gemini-app-models.ts` 是唯一真源（`gemini-4-hydrogen` / `gemini-4-neon` / `gemini-4-carbon`，含 app 自己的角色说明），由 adapter、控制台模型目录与调度守卫共同读取。
+- **修复(gemini-app)：每个工作区使用固定交接目录。** 旧布局 `.gemini-handoff/<jobId>/` 会让 Gemini.app 每个任务都弹一次目录授权。改为所有任务共用 `<workdir>/.gemini-handoff/`，文件按 jobId 命名（`prompt-<job>.md`、`progress-<job>.jsonl`、`result-<job>.md`），`cleanupHandoffJob()` 只删本任务的文件，因此每个工作区只需授权一次。
+- **修复(gemini-app)：本机账号提示不再伪装成邮箱。** 徽标改为「本机账号 user1 (q***19)」（Gemini.app 的本机槽位 + 它自己的脱敏提示），并在 tooltip 说明真实邮箱由 app 加密保存；如需展示完整邮箱仍可在添加表单中手填。
+- **修复(client)：`OverflowMenu` 与内联编辑器成为共享基础组件**，被 OAuth 卡片、Gemini Key 卡片与 Gemini App 卡片复用，避免各卡片操作菜单再次分叉。
+
 ## 0.6.179 (2026-12-17)
 
 ### English

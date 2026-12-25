@@ -307,7 +307,7 @@ export interface AttemptRecorder {
   rec: RunRecording
   parser: StreamJsonParser
   conversationsDir: string
-  before: DirSnapshot
+  before: DirSnapshot | null
   streamCid: string | null
   printTimeoutMinutes: number
   maxTurnMs?: number | undefined
@@ -366,8 +366,9 @@ export function createAttemptRecorder(
   rec.family = quotaCtx?.family
   rec.routeTier = quotaCtx?.routeTier
   const conversationsDir = conversationsDirFor(rec.accountHome)
-  // ACP supplies the exact SID. Never guess one from unrelated DB activity.
-  const before = official ? { dir: conversationsDir, files: new Map<string, number>() } : snapshotConversations(conversationsDir)
+  const knownInitialCid = initialConversationId !== undefined && initialConversationId !== '' ? initialConversationId : null
+  // Official ACP supplies the exact SID. Only fresh managed runs need DB discovery (#410).
+  const before = !official && knownInitialCid === null ? snapshotConversations(conversationsDir) : null
   const parser = new StreamJsonParser()
   deps.onParser?.(parser)
   const watchdog = createToolWatchdog(deps.log, cfg, isBackgroundAux ? { isBackgroundAux: true } : undefined)
@@ -393,8 +394,8 @@ export function createAttemptRecorder(
     : null
   const tracker = trackSubagents
     ? new SubagentTracker({
-        conversationId: initialConversationId,
-        resumed: Boolean(initialConversationId),
+        conversationId: knownInitialCid ?? undefined,
+        resumed: knownInitialCid !== null,
         accountHome: rec.accountHome,
         log: deps.log,
         onEvent: (ev) => appendConversationEvent(rec, ev),
@@ -414,7 +415,7 @@ export function createAttemptRecorder(
     parser,
     conversationsDir,
     before,
-    streamCid: initialConversationId ?? null,
+    streamCid: knownInitialCid,
     printTimeoutMinutes: watchdog.printTimeoutMinutes,
     maxTurnMs: watchdog.maxTurnMs,
     attachProcess: (proc) => {
@@ -455,7 +456,7 @@ export function createAttemptRecorder(
     stop: () => { watchdog.stop(); tracker?.stop() },
     quotaFailover: () => quotaCtrl?.failoverState() ?? null,
     cooledInLiveFamilies: () => quotaCtrl?.cooledFamilies() ?? new Set<ModelFamily>(),
-    conversationId: () => state.streamCid ?? (official ? null : resolveFallbackConversationId(before, conversationsDir, deps.log, loggedAmbiguousCid)),
+    conversationId: () => state.streamCid ?? (before === null ? null : resolveFallbackConversationId(before, conversationsDir, deps.log, loggedAmbiguousCid)),
   }
   return state
 }

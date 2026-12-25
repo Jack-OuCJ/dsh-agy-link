@@ -214,6 +214,7 @@ export function resolveConfig(
     mediaMaxBytes: asNum(get('mediaMaxBytes')) ?? base.mediaMaxBytes,
     mediaMaxImages: asNum(get('mediaMaxImages')) ?? base.mediaMaxImages,
     mcpBridge: asBool(get('mcpBridge')) ?? base.mcpBridge,
+    mcpNativeWeb: asBool(env.DSH_AGY_MCP_NATIVE_WEB) ?? asBool(get('mcpNativeWeb')) ?? base.mcpNativeWeb,
     mcpSchemaDoctor: asBool(get('mcpSchemaDoctor')) ?? base.mcpSchemaDoctor,
     mcpBridgeScope: [env.DSH_AGY_MCP_BRIDGE_SCOPE, overrides.mcpBridgeScope, entry?.mcpBridgeScope]
       .find(value => value === 'all' || value === 'host-only') ?? base.mcpBridgeScope,
@@ -260,6 +261,7 @@ export function resolveConfig(
     showTranslateAction: asBool(get('showTranslateAction')) ?? base.showTranslateAction,
     showOrchestration: asBool(get('showOrchestration')) ?? base.showOrchestration,
     nativeSubagents: asBool(get('nativeSubagents')) ?? base.nativeSubagents,
+    showDecisionChips: asBool(get('showDecisionChips')) ?? base.showDecisionChips,
     poolWideCatalog: asBool(get('poolWideCatalog')) ?? base.poolWideCatalog,
     imageModel: asString(get('imageModel')) ?? base.imageModel,
     imageEffort: asString(get('imageEffort')) ?? base.imageEffort,
@@ -496,10 +498,8 @@ export function resolveConfig(
     const so = asBool(env.DSH_AGY_SHOW_ORCHESTRATION)
     if (so !== undefined) cfg.showOrchestration = so
   }
-  if (env.DSH_AGY_NATIVE_SUBAGENTS !== undefined) {
-    const ns = asBool(env.DSH_AGY_NATIVE_SUBAGENTS)
-    if (ns !== undefined) cfg.nativeSubagents = ns
-  }
+  if (env.DSH_AGY_NATIVE_SUBAGENTS !== undefined) cfg.nativeSubagents = asBool(env.DSH_AGY_NATIVE_SUBAGENTS) ?? cfg.nativeSubagents
+  if (env.DSH_AGY_SHOW_DECISION_CHIPS !== undefined) cfg.showDecisionChips = asBool(env.DSH_AGY_SHOW_DECISION_CHIPS) ?? cfg.showDecisionChips
   if (env.DSH_AGY_POOL_WIDE_CATALOG !== undefined) {
     const pwc = asBool(env.DSH_AGY_POOL_WIDE_CATALOG)
     if (pwc !== undefined) cfg.poolWideCatalog = pwc

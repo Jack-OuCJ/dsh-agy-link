@@ -55,7 +55,7 @@ import { appendFileSync } from 'node:fs'
 import { createInterface } from 'node:readline'
 const record = data => appendFileSync(${JSON.stringify(join(dir, 'events'))}, JSON.stringify(data) + '\\n')
 const send = payload => process.stdout.write(JSON.stringify({jsonrpc: '2.0', ...payload})+'\\n')
-record({cmd:process.argv[2], leaked: ['GEMINI_API_KEY','GOOGLE_API_KEY','CLOUD_CODE_URL','GEMINI_CLI_HOME','GOOGLE_GEMINI_BASE_URL'].some(k=>k in process.env)})
+record({cmd:process.argv[2], proxy: Object.keys(process.env).some(k => /^(https?|all)_proxy$/i.test(k)), leaked: ['GEMINI_API_KEY','GOOGLE_API_KEY','CLOUD_CODE_URL','GEMINI_CLI_HOME','GOOGLE_GEMINI_BASE_URL'].some(k=>k in process.env)})
 if (process.argv[2] === '--version') { console.log('1.5.26'); process.exit(0) }
 if (process.argv[2] === 'models') { console.log('gemini-4-hydrogen'); process.exit(0) }
 if (process.argv[2] !== 'acp') process.exit(22)
@@ -114,6 +114,8 @@ test('native adapter runs two real ACP turns with session MCP and no managed rea
     return undefined
   } } as unknown as Context
   Object.assign(process.env, { GEMINI_CLI_HOME: join(dir, 'agy-accounts'), GEMINI_API_KEY: 'fake', GOOGLE_API_KEY: 'fake', CLOUD_CODE_URL: 'https://invalid.test' })
+  process.env.HTTPS_PROXY = 'http://proxy.invalid:3128'
+  process.env.ALL_PROXY = 'socks5://proxy.invalid:1080'
   const hits = observeBoundary(t, dir)
   const s = createNativeHostServices(ctx, { agyBin: bin, workspaceRoot: dir, mcpBridge: true, forwardSystemPrompt: true, permissionMode: 'auto' })
   let disposed = false
@@ -121,6 +123,7 @@ test('native adapter runs two real ACP turns with session MCP and no managed rea
     mountMcpBridgeController(ctx, s, 'bridge.mjs', () => disposed)
     await s.resolveVersion()
     await s.catalog.forceRefresh()
+    assert.equal(s.adapter.providerInfo('antigravity').name, 'Antigravity (agy CLI)')
     await s.adapter.listModels('antigravity')
     const model = 'gemini-4-hydrogen'
     await s.adapter.resolveModel('antigravity', model)
@@ -143,6 +146,7 @@ test('native adapter runs two real ACP turns with session MCP and no managed rea
     const events = fs.readFileSync(join(dir, 'events'), 'utf8').trim().split('\n').map(line => JSON.parse(line))
     assert.deepEqual(events.filter(e => e.cmd).map(e => e.cmd), ['--version','models','acp'])
     assert.equal(events.some(e => e.leaked), false)
+    assert.deepEqual(events.filter(e => e.proxy).map(e => e.cmd), [])
     assert.equal(events.filter(e => e.method === 'session/new').length, 1)
     assert.match(events.find(e => e.method === 'session/new').servers[0], /^dsh-tools-/)
     assert.deepEqual(events.filter(e => e.method === 'session/prompt').map(e => e.sid), ['native-sid','native-sid'])

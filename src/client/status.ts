@@ -3,6 +3,7 @@
 // to stack (three full payload fetches per interval with the modal open), had
 // no overlap guard, and let a slow stale response overwrite a newer one.
 
+import type { DriverCapabilities, GeminiAppDriverKind, GeminiAppPoolData } from '../common/gemini-app-types.ts';
 import type { AccountPoolData } from '../common/pool-types.ts';
 import type { RuntimeMode } from '../common/types/config.ts';
 import { setToolSeatsEnabled } from './orchestration/seats.ts';
@@ -39,6 +40,18 @@ export interface StatusPayload {
 	geminiBaseUrl?: string;
 	geminiApiKey?: { configured: boolean; masked: string; baseUrl: string };
 	geminiKeyPool?: GeminiKeyPoolView;
+	geminiApp?: {
+		enabled?: boolean;
+		active?: boolean;
+		defaultDriverKind?: GeminiAppDriverKind;
+		systemProxy?: string;
+		detectedEmail?: string;
+		capabilities?: DriverCapabilities | null;
+		accountCapabilities?: Readonly<Record<string, DriverCapabilities>>;
+		pool?: GeminiAppPoolData;
+		slot?: { activeAccountId: string | null; activeHolders: number };
+		proxyGateway?: { running: boolean; port: number | null };
+	} | null;
 	permissionMode?: string;
 	sandbox?: boolean;
 	agent?: string;
@@ -63,6 +76,7 @@ export interface StatusPayload {
 	backgroundWakeup?: boolean;
 	mcpBridge?: boolean;
 	mcpBridgeScope?: 'all' | 'host-only';
+	mcpNativeWeb?: boolean;
 	mcpSchemaDoctor?: boolean;
 	bridgeDiagnostic?: import('../common/bridge-tools.ts').BridgeDiagnostic | null;
 	imageTool?: boolean;
@@ -130,6 +144,7 @@ export interface StatusPayload {
 	showHeaderBadge?: boolean;
 	showTranslateAction?: boolean;
 	showOrchestration?: boolean;
+	showDecisionChips?: boolean;
 	nativeSubagents?: boolean;
 	builtInMediaPreviewOnly?: boolean;
 	enhanceMediaLinks?: boolean;
@@ -300,7 +315,7 @@ function isStatusEqual(a: StatusPayload | null, b: StatusPayload | null): boolea
  */
 export function isUiVisible(
 	status: StatusPayload | null | undefined,
-	key: 'showHeaderBadge' | 'showTranslateAction' | 'showOrchestration' | 'nativeSubagents',
+	key: 'showHeaderBadge' | 'showTranslateAction' | 'showOrchestration' | 'nativeSubagents' | 'showDecisionChips',
 ): boolean {
 	if (status?.runtimeMode === 'official_native' && (key === 'showTranslateAction' || key === 'showOrchestration')) return false;
 	return status?.[key] !== false

@@ -8,11 +8,14 @@
 // src/host/plugin-wiring.ts, and HTTP route bodies in src/transport/http/routes/*;
 // this file is the composition root.
 import type { Context } from '@deepseek-ai/cordis'
+import { homedir } from 'node:os'
+import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { requestedRuntimeMode } from './common/config.ts'
+import { requestedRuntimeMode, stateDir } from './common/config.ts'
 import { applyNative } from './host/native-wiring.ts'
 import { runBootHygiene } from './host/boot-hygiene.ts'
-import { scheduleBootMaintenance } from './host/boot-maintenance.ts'
+import { scheduleBootMaintenance, sweepDiagnosticsAsync, sweepOldCrashesAsync } from './host/boot-maintenance.ts'
+import { sweepContextTransfers } from './provider/context-transfer-file.ts'
 import { observeBridgeAssemblies } from './host/bridge-steps.ts'
 import { teardownBridgeState } from './host/mcp-bridge.ts'
 import { closeProxyAgents } from './host/net.ts'
@@ -27,6 +30,8 @@ import {
 import { createQuotaPoller } from './host/quota-poller.ts'
 import { handleRoutingConfigChange } from './host/routing-sync.ts'
 import { createHostServices } from './host/services.ts'
+import { runMacKeychainHygieneAsync } from './runtime/agy/keychain-async.ts'
+import { warmSystemProxyAsync } from './runtime/net/system-proxy.ts'
 import { registerRoutes, type WebServerLike } from './transport/http/router.ts'
 
 export const name = 'dsh-agy-link'
@@ -37,11 +42,23 @@ export function apply(ctx: Context, entryConfig: Record<string, unknown> = {}): 
   if (requestedRuntimeMode(entryConfig) === 'official_native') {
     return applyNative(ctx, entryConfig, fileURLToPath(new URL('.', import.meta.url)))
   }
+  void warmSystemProxyAsync()
   const services = createHostServices(ctx, entryConfig)
   const { getConfig, log, pool, quota, auth, poolAuth, acpPool, notifyPicker, bridgeState, webServerPort } = services
 
   observeBridgeAssemblies(ctx, services.bridgeSteps, () => bridgeState.bridge !== null || (getConfig().mcpBridge && getConfig().enabled))
   runBootHygiene(services)
+  if (process.platform === 'darwin') {
+    const kcTimer = setTimeout(() => {
+      void runMacKeychainHygieneAsync({
+        accounts: services.pool.getAccounts(),
+        cacheFile: join(stateDir(), 'keychain-hygiene-cache.json'),
+        log,
+      }).catch(() => undefined)
+    }, 1_500)
+    kcTimer.unref?.()
+    ctx.effect(() => () => clearTimeout(kcTimer))
+  }
 
   const stopBootMaintenance = scheduleBootMaintenance({
     accounts: () => services.pool.getAccounts(),
@@ -49,6 +66,20 @@ export function apply(ctx: Context, entryConfig: Record<string, unknown> = {}): 
     sweepLogs: () => services.pool.sweepOldLogs(getConfig().logRetentionDays),
     sweepStagingAsync: (run) => services.pool.sweepStaleStagingAsync(run),
     sweepLogsAsync: (run) => services.pool.sweepOldLogsAsync(getConfig().logRetentionDays, run),
+    sweepContextTransfersAsync: () => sweepContextTransfers(),
+    sweepCrashesAsync: async (run, now) => {
+      const maxAgeMs = Math.max(1, getConfig().logRetentionDays) * 86_400_000
+      let removed = await sweepOldCrashesAsync(homedir(), run, now, maxAgeMs)
+      for (const acc of services.pool.getAccounts()) {
+        if (run.stopped) break
+        if (acc.dir && acc.systemHome !== true) {
+          removed += await sweepOldCrashesAsync(acc.dir, run, now, maxAgeMs)
+        }
+      }
+      return removed
+    },
+    sweepDiagnosticsAsync: (run, now) =>
+      sweepDiagnosticsAsync(join(stateDir(), 'diagnostics'), run, now, Math.max(1, getConfig().logRetentionDays) * 86_400_000),
     ...(getConfig().syncAccountCustomizations ? { syncEcosystem: () => services.ecosystem?.syncAllAsync() } : {}),
     log,
     reapOrphans: getConfig().reapOrphanMcp,
@@ -58,6 +89,7 @@ export function apply(ctx: Context, entryConfig: Record<string, unknown> = {}): 
   mountBootProbes(ctx, services)
 
   const syncAdapterRegistration = createAdapterSync(ctx, services)
+  services.setAdapterSync?.(syncAdapterRegistration)
   syncAdapterRegistration()
 
   registerCommandsAndAutoTranslate(ctx, services)
@@ -69,7 +101,10 @@ export function apply(ctx: Context, entryConfig: Record<string, unknown> = {}): 
   const quotaPoller = createQuotaPoller({
     getConfig,
     getArgonSignature: () => pool.getAccounts().map((a) => Boolean(a.quotas?.argon)).join(','),
-    refreshAllQuotas: () => quota.refreshAllQuotas(),
+    refreshAllQuotas: (isBoot) => quota.refreshAllQuotas(
+      false,
+      isBoot ? { minStaleMs: Math.floor(Math.max(60_000, getConfig().quotaPollIntervalMs) * 0.8) } : undefined,
+    ),
     notifyPicker,
   })
 
@@ -106,6 +141,7 @@ export function apply(ctx: Context, entryConfig: Record<string, unknown> = {}): 
     services.quotaRefresher?.dispose()
     services.translationWorkers?.dispose()
     services.btw.dispose()
+    void services.geminiApp.dispose()
     acpPool.dispose()
     auth.dispose()
     void poolAuth.cancel()

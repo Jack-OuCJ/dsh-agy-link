@@ -164,6 +164,7 @@ export class AcpSessionPool {
       cwd: req.cwd,
       ...(req.env ? { env: req.env } : {}),
       permissionMode: req.mode,
+      allowSystemProxyFallback: this.opts.cfg().runtimeMode !== 'official_native',
       sandbox: req.sandbox,
       ...(req.agent ? { agent: req.agent } : {}),
       ...(req.addDirs && req.addDirs.length > 0 ? { addDirs: req.addDirs } : {}),

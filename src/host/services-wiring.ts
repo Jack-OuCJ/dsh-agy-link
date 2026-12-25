@@ -17,6 +17,7 @@ import { supportsSshIsolation } from '../runtime/agy/env.ts'
 import type { PtcToolsServiceView } from './mcp-ptc.ts'
 import { ownsNativeSubagentApproval } from './acp-mcp-approval.ts'
 import { AcpMcpSessionCaches } from './acp-mcp-session-cache.ts'
+import type { GeminiAppBridge } from '../provider/adapter-contract.ts'
 import { AgyAdapter } from './adapter.ts'
 import { DEFAULT_BRIDGE_READY_TIMEOUT_MS } from './bridge-ready.ts'
 import { enterHostStep, type BridgeSteps } from './bridge-steps.ts'
@@ -209,6 +210,7 @@ function runAcpAttemptForHost(
 }
 
 type ManagedAdapterServices = {
+  geminiAppBridge?: () => GeminiAppBridge | undefined
   pool: AccountPoolManager
   geminiKeys: GeminiKeyPoolManager
   routingBus: RoutingChangeBus
@@ -278,6 +280,7 @@ export function createAgyAdapterForHost(opts: {
     getMediaBaseUrl: () => (opts.webServerPort.current ? `http://127.0.0.1:${opts.webServerPort.current}/plugins/agy-link/media` : null),
     ...(opts.pool ? {
       pool: opts.pool, geminiKeys: opts.geminiKeys, routingBus: opts.routingBus,
+      ...(opts.geminiAppBridge === undefined ? {} : { geminiAppBridge: opts.geminiAppBridge }),
       onAccountUsed: (accountId: string) => { if (!isGeminiKeyAccountId(accountId)) opts.quotaRefresher.trigger(accountId) },
       ensureFreshToken: (acc: ManagedAccount) => isGeminiKeyAccountId(acc.id)
         ? Promise.resolve(true)
@@ -372,7 +375,7 @@ export function createAuxFeatureServices(opts: {
     cfg: getConfig, bin, pool, geminiKeys: opts.geminiKeys, catalog, semaphore: opts.semaphore, log,
     agyVersion: opts.version, resolveAgyVersion: opts.resolveVersion,
     effortUnsupported: opts.effortUnsupported, onEffortUnsupported: opts.rememberEffortUnsupported,
-    sessions: opts.sessionsSvc, activeRun: (id) => opts.adapter.activeRun(id), store: opts.store,
+    sessions: opts.sessionsSvc, sessionWorkspace: opts.sessionWorkspace, activeRun: (id) => opts.adapter.activeRun(id), store: opts.store,
   })
   return { translationWorkers, translation, imageService, btw, stateDir }
 }

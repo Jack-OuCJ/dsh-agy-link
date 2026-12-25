@@ -87,7 +87,7 @@ test('startup does not display cached managed settings or probe old routes befor
 		assert.doesNotMatch(container.textContent!, /AGY \(0\)/);
 		await act(confirm);
 		assert.match(container.textContent!, /agy acp --login/);
-		assert.deepEqual(urls.filter(url => !/\/(status|session-view)(\?|$)/.test(url)), []);
+		assert.deepEqual(urls.filter(url => !/\/plugins\/agy-link\/(status|session-view)(\?|$)/.test(url)), []);
 	} finally { confirm(); await act(() => root.unmount()); }
 });
 
@@ -98,7 +98,7 @@ test('native lock and header do not claim a missing account; managed-only chat p
 		.map((component, key) => createElement(component, { ...props, key })) }));
 	try {
 		toolSeatFor('native-run', 1);
-		assert.deepEqual(urls.filter(url => !/\/(status|session-view)(\?|$)/.test(url)), []);
+		assert.deepEqual(urls.filter(url => !/\/plugins\/agy-link\/(status|session-view)(\?|$)/.test(url)), []);
 		assert.match(container.textContent!, /DSH_AGY_RUNTIME_MODE/);
 		assert.match(container.querySelector('.agy-session-status-btn')!.textContent!, /官方直连/);
 		assert.ok(!container.textContent!.includes(zh['status.needsAuth']));
