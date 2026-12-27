@@ -1,17 +1,18 @@
 // Cohesive streamAttempt phases extracted from AgyAdapter (adapter.ts):
 // continuation span resume, TAT rate-limit spacing, session steer/debounce
 // ownership, and AttemptDeps/AttemptInput assembly. Every function stays <= 120 lines.
-import { LlmError, type Message, type StreamChunk } from '@deepseek-ai/dsh-llm'
+import { LlmError, type StreamChunk } from '@deepseek-ai/dsh-llm'
 import { homedir } from 'node:os'
 import { isGeminiAppCompatibleModel } from '../common/gemini-app-models.ts'
 import { geminiAppAccountId } from '../common/gemini-app-types.ts'
-import type { AgyGenerateOptions, BridgeLease } from '../common/protocol.ts'
+import type { AgyGenerateOptions, BridgeLease, RequestMessage as Message } from '../common/protocol.ts'
 import { defaultPoolData, modelFamilyOf, type ManagedAccount, type ModelFamily, type RouteTier } from '../common/pool-types.ts'
 import { Err, type PluginConfig } from '../common/types.ts'
 import { resolveUnifiedChannelRoute } from '../domain/accounts/waterfall.ts'
 import { selectEligibleGeminiAppAccount } from '../domain/gemini-app/pool.ts'
 import { resolveModelSlug } from '../domain/models/parse.ts'
 import type { AgyAdapterDeps, GeminiAppBridge } from '../provider/adapter-contract.ts'
+import { agyLlmError } from '../provider/llm-error.ts'
 import { resolveAttemptOverrides, waitForRunSettle, type AttemptDeps, type AttemptInput } from '../provider/attempt.ts'
 import type { CallContext } from '../provider/call-context.ts'
 import type { FailoverBudget } from '../provider/failover-budget.ts'
@@ -116,7 +117,7 @@ export async function reserveRateLimitSpacing(
     const onAbort = () => {
       clearTimeout(timer)
       spawnLimiter.cancelRateLimitSlot(slotAt)
-      reject(new LlmError('aborted during rate-limit spacing', Err.AGY_ERROR))
+      reject(agyLlmError('aborted during rate-limit spacing', Err.AGY_ERROR))
     }
     signal?.addEventListener('abort', onAbort, { once: true })
   })
@@ -241,7 +242,7 @@ export async function* acquireSessionOwnership(opts: {
       if (!liveRun.isSettled && !liveRun.isAbortRequested && !opts.signal?.aborted) opts.lease?.hold?.(liveRun.whenSettled())
       return { handled: true }
     }
-    throw new LlmError(
+    throw agyLlmError(
       lifecycleHop
         ? 'Duplicate request ignored: a harness continuation arrived while the same request is still running for this session.'
         : 'Duplicate request ignored: an identical request is already running for this session.',
@@ -255,7 +256,7 @@ export async function* acquireSessionOwnership(opts: {
     liveRun === undefined &&
     now - prevPrompt.startedAt < 2_000
   ) {
-    throw new LlmError(
+    throw agyLlmError(
       'Duplicate request ignored: an identical request is already running for this session.',
       Err.BUSY,
     )

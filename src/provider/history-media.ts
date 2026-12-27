@@ -5,7 +5,7 @@
 // chronological user turn (staged on disk + objective path note) rather than
 // being ripped out of history and presented as brand-new current-turn inline
 // images. Current-turn attachments (`trailingUser`) still travel live as usual.
-import type { Message } from '@deepseek-ai/dsh-llm'
+import type { RequestMessage as Message } from '../common/protocol.ts'
 import { stateDir } from '../common/config.ts'
 import { transferReader } from '../common/transfer-routing.ts'
 import type { PluginConfig } from '../common/types.ts'

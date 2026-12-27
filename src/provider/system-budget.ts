@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import type { Message } from '@deepseek-ai/dsh-llm'
+import type { RequestMessage as Message } from '../common/protocol.ts'
 import type { SessionBinding } from '../host/sessions.ts'
 import { cloakPromptText } from './prompt-cloak.ts'
 import { snapshotSource, textOf, trimToUtf8Bytes, utf8Bytes } from './prompt-text.ts'

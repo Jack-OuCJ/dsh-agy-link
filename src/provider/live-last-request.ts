@@ -3,7 +3,7 @@
 // A request made only of user messages carries what it is FOR at the very end.
 // This module owns the rule that keeps it inside agy's single-message budget
 // without moving it: elide the middle, never the tail.
-import type { Message } from '@deepseek-ai/dsh-llm'
+import type { RequestMessage as Message } from '../common/protocol.ts'
 import { elideMiddle, textOf, trimToUtf8Bytes, utf8Bytes } from './prompt-text.ts'
 
 /** Room kept for the start of a request's head (policy, environment). */

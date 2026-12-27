@@ -7,7 +7,7 @@
 // so the plan's dependency contract (`PromptPlanDeps`) lives here as well and
 // is re-exported from prompt.ts for its existing importers.
 import { homedir } from 'node:os'
-import type { Message } from '@deepseek-ai/dsh-llm'
+import type { RequestMessage as Message } from '../common/protocol.ts'
 import type { CompactionNotice } from '../common/compaction.ts'
 import type { ManagedAccount } from '../common/pool-types.ts'
 import type { PluginConfig } from '../common/types.ts'

@@ -9,6 +9,9 @@
 import type { GenerateOptions } from '@deepseek-ai/dsh-llm'
 import type { AgyEvent, AgyTransportMode, PermissionMode } from './types.ts'
 
+/** Include identity-free one-shot user inputs without inventing durable session IDs. */
+export type RequestMessage = GenerateOptions['messages'][number]
+
 export type KnownAgyPurpose = 'chat' | 'compaction' | 'session-title' | 'translation' | 'image'
 /**
  * A declared purpose. `dsh-llm` lets producer packages declare their own

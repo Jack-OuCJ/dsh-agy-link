@@ -21,7 +21,7 @@
 import { bindingWatermarks } from './prompt-binding.ts'
 import { estimatePromptTokens } from '../common/token-estimate.ts'
 import { confirmedPrefix, type SystemWatermarks } from './system-budget.ts'
-import type { Message } from '@deepseek-ai/dsh-llm'
+import type { RequestMessage as Message } from '../common/protocol.ts'
 import {
   Err,
   extractQuotaErrorModel,

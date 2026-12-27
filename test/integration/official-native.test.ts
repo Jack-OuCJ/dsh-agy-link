@@ -6,14 +6,21 @@ import { Socket } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
-import type { Context } from '@deepseek-ai/cordis'
-import type { GenerateOptions, Message } from '@deepseek-ai/dsh-llm'
+import { Context } from '@deepseek-ai/cordis'
+import Commands from '@deepseek-ai/dsh-commands'
+import LlmRuntime, { createAssistantMessage, createUserMessage, type GenerateOptions, type Message } from '@deepseek-ai/dsh-llm'
+import * as plugin from '../../src/index.ts'
 import { createNativeHostServices } from '../../src/host/native-services.ts'
 import { createCoreHostHelpers } from '../../src/host/services.ts'
 import { mountMcpBridgeController } from '../../src/host/plugin-wiring.ts'
 import { teardownBridgeState } from '../../src/host/mcp-bridge.ts'
 import { resolveConfig } from '../../src/common/config.ts'
 import { sandboxEnv } from '../helpers/sandbox-env.ts'
+
+// The isolated registry has no session-title-llm plugin to declare its request purpose.
+declare module '@deepseek-ai/dsh-llm/types' {
+  interface LlmRequestPurposeMap { 'session-title': true }
+}
 
 function isolated(t: TestContext) {
   const dir = fs.mkdtempSync(join(tmpdir(), 'agy-native-integration-'))
@@ -102,6 +109,49 @@ function observeBoundary(t: TestContext, dir: string) {
   return hits
 }
 
+test('native Cordis activation owns the provider and command across disable, unload and reload', async t => {
+  const dir = isolated(t)
+  const hits = observeBoundary(t, dir)
+  const ctx = new Context()
+  const agent = {} as Parameters<typeof ctx.commands.list>[0]
+  const agyBin = fakeCli(dir)
+  try {
+    await ctx.plugin(LlmRuntime)
+    await ctx.plugin(Commands)
+    for (const enabled of [true, false, true]) {
+      const fiber = ctx.plugin(plugin, {
+        runtimeMode: 'official_native', enabled, agyBin, bootProbeEnabled: false, mcpBridge: false, allowAuxiliary: false,
+      })
+      await fiber
+      assert.deepEqual(ctx.commands.list(agent).map(command => command.name), ['agy'])
+      assert.equal(ctx.commands.find(agent, 'agy')?.recordInput, false)
+      assert.deepEqual(ctx.llm.listProviders().map(provider => provider.id), enabled ? ['antigravity'] : [])
+      if (enabled) {
+        const [model] = await ctx.llm.listModels('antigravity')
+        assert.ok(model)
+        assert.equal((await ctx.llm.resolveModelInfo('antigravity', model.id)).id, model.id)
+        const stream = ctx.llm.stream({
+          provider: 'antigravity', model: model.id, purpose: 'session-title',
+          messages: [createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: 'title' }] })],
+        })
+        const chunks = []
+        for await (const chunk of stream) chunks.push(chunk)
+        assert.equal(chunks.length, 1)
+        const finish = chunks[0]
+        assert.ok(finish?.type === 'finish' && finish.reason.kind === 'error')
+        assert.equal(finish.reason.failure.code, 'AUX_DISABLED')
+      }
+      await fiber.dispose()
+      assert.deepEqual(ctx.llm.listProviders(), [])
+      assert.deepEqual(ctx.commands.list(agent), [])
+    }
+    assert.equal(fs.existsSync(join(dir, 'events')), false, 'disabled boot probes must not start agy')
+    assert.deepEqual(hits, [])
+  } finally {
+    await ctx.fiber.dispose()
+  }
+})
+
 test('native adapter runs two real ACP turns with session MCP and no managed reads or writes', { timeout: 15_000 }, async t => {
   const dir = isolated(t)
   const bin = fakeCli(dir)
@@ -132,7 +182,7 @@ test('native adapter runs two real ACP turns with session MCP and no managed rea
       const controller = new AbortController()
       const signal = controller.signal
       s.bridgeSteps.capture({agent, signal, toolSet: {view: () => new Map(schemas.map(tool => [tool.name, tool]))}})
-      messages.push({id: `u${n}` as Message['id'], role:'user', source: {kind:'user'}, content:[{type:'text', text:`task ${n}`}]})
+      messages.push(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: `task ${n}` }] }))
       const opts: GenerateOptions = {
         provider: 'antigravity' as GenerateOptions['provider'], model, sessionId: sid as GenerateOptions['sessionId'],
         tools: schemas, messages, signal,
@@ -140,7 +190,7 @@ test('native adapter runs two real ACP turns with session MCP and no managed rea
       const chunks = []
       for await (const chunk of s.adapter.stream(opts)) chunks.push(chunk)
       assert.match(JSON.stringify(chunks), new RegExp(`reply-${n}`))
-      messages.push({id:`a${n}`,role:'assistant',content:[{type:'text',text:`reply-${n}`}]} as Message)
+      messages.push(createAssistantMessage({ source: { provider: 'antigravity', model }, content: [{ type: 'text', text: `reply-${n}` }] }))
       controller.abort()
     }
     const events = fs.readFileSync(join(dir, 'events'), 'utf8').trim().split('\n').map(line => JSON.parse(line))

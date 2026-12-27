@@ -2,7 +2,7 @@
 // quoted slash commands so agy print mode never arms `/goal` stop hooks on
 // history text, applies 8:2 middle elision to tool results, and reserves the
 // first real user anchor + closing footer inside AGY_PROMPT_SAFE_BYTES.
-import type { Message } from '@deepseek-ai/dsh-llm'
+import type { RequestMessage as Message } from '../common/protocol.ts'
 import { stripNulBytes } from '../runtime/agy/process.ts'
 import {
   AGY_PROMPT_SAFE_BYTES,

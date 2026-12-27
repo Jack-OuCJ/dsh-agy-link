@@ -14,7 +14,7 @@
 import { extractLeadingAgySlash, formatWithLeadingAgySlash } from './leading-slash.ts'
 import { isAgyLinkNoticeSource } from '../common/agy-link-source.ts'
 import type { SessionBinding } from '../common/session-binding.ts'
-import type { Message } from '@deepseek-ai/dsh-llm'
+import type { RequestMessage as Message } from '../common/protocol.ts'
 import {
   utf8Bytes,
   collectMediaRefs,

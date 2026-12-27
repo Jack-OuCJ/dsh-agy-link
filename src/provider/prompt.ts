@@ -5,9 +5,9 @@ import { transferReceipt } from './context-transfer-file.ts'
 // Prompt assembly (ADR-7): turn DSH messages into the single agy prompt for
 // this hop (trailing user/tool selection, binding lookup/invalidation, history
 // digest delivery, image staging, and final prompt branches).
-import { LlmError, type Message } from '@deepseek-ai/dsh-llm'
+import { agyLlmError } from './llm-error.ts'
 import { Err, type PluginConfig } from '../common/types.ts'
-import type { AgyGenerateOptions } from '../common/protocol.ts'
+import type { AgyGenerateOptions, RequestMessage as Message } from '../common/protocol.ts'
 import type { ManagedAccount } from '../common/pool-types.ts'
 import { resolvePromptBinding, type PromptPlanDeps } from './prompt-binding.ts'
 export type { ActiveRunView, PromptPlanDeps } from './prompt-binding.ts'
@@ -165,7 +165,7 @@ export async function buildPromptPlan(input: PromptPlanInput, freshConversation 
   })
   const catalogTail = trailingUser.some(isSkillCatalog) && trailingUser.every(isSyntheticHarnessMessage)
   if (catalogTail && !isImage && !isAux && deps.getActiveRun(sessionKey)?.isSettled !== false) {
-    throw new LlmError('request carries no user text or images to forward to agy', Err.AGY_ERROR)
+    throw agyLlmError('request carries no user text or images to forward to agy', Err.AGY_ERROR)
   }
   let prompt = branch.prompt
   const leadingSlash = !isAux && !isImage && !isTranslateSession ? extractLeadingAgySlash(prompt) : null
@@ -198,7 +198,7 @@ export async function buildPromptPlan(input: PromptPlanInput, freshConversation 
     stagedImages.push(...staged.stagedImages)
   }
   if (!branch.prompt.trim() && !liveMedia) {
-    throw new LlmError(isAux ? 'request carries no user text to forward to agy' : 'request carries no user text or images to forward to agy', Err.AGY_ERROR)
+    throw agyLlmError(isAux ? 'request carries no user text to forward to agy' : 'request carries no user text or images to forward to agy', Err.AGY_ERROR)
   }
   const bridge = bridgeRouting(input)
   const subagentHint = !cfg.nativeSubagents && !isAux ? `${NATIVE_SUBAGENTS_DISABLED_NOTICE}\n\n` : ''
