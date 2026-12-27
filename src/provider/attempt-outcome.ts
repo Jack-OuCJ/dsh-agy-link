@@ -6,6 +6,7 @@
 // waits for the child, flushes the parser, classifies the failure and calls
 // finalizeAttempt.
 import { LlmError, type StreamChunk } from '@deepseek-ai/dsh-llm'
+import { agyLlmError } from './llm-error.ts'
 import { withRunLogTail } from './failure-log-tail.ts'
 import {
   Err,
@@ -20,8 +21,7 @@ import {
   looksLikeTosViolation,
   networkRetryDelayMs,
   TrailingBannerTracker,
-  type AgyEvent,
-  type PluginConfig,
+  type AgyEvent, type PluginConfig,
 } from '../common/types.ts'
 import { isGeminiKeyAccountId } from '../common/pool-types.ts'
 import type { LiveQuotaFailoverState } from './quota-failover.ts'
@@ -155,7 +155,7 @@ function planDispatchFailure(
         notice: `[agy] 主账号身份在线核验暂时失败（网络不可用），账号未被标记；${seconds} 秒后重试…\n`,
       }
     }
-    return { kind: 'fatal', error: new LlmError(e.message, Err.NETWORK) }
+    return { kind: 'fatal', error: agyLlmError(e.message, Err.NETWORK) }
   }
   if (e instanceof WaitTimeoutError) {
     // The slot never arrived within the hard cap. Retry if allowed, otherwise
@@ -172,7 +172,7 @@ function planDispatchFailure(
     return { kind: 'timeout' }
   }
   const detail = e instanceof SlotUnavailableError ? e.message : brief(String(e))
-  return { kind: 'fatal', error: new LlmError(detail, Err.AGY_ERROR) }
+  return { kind: 'fatal', error: agyLlmError(detail, Err.AGY_ERROR) }
 }
 
 /**
@@ -263,7 +263,7 @@ export async function* dispatchCredentialSlot(
         }
         const plan = planDispatchFailure(e, cfg, attempt, maxDispatchAttempts, dispatchBackoffMs)
         if (plan.kind === 'abort') {
-          throw new LlmError('request aborted while waiting for the agy credential slot', Err.AGY_ERROR)
+          throw agyLlmError('request aborted while waiting for the agy credential slot', Err.AGY_ERROR)
         }
         if (plan.kind === 'retry') {
           deps.log?.(plan.logMessage)
@@ -571,7 +571,7 @@ export async function* runAgyAttempt(
       if (input.systemWatermarks?.nextSystemHash && !attemptInput.systemWatermarks?.nextSystemHash) {
         slot.releaseOnce()
         deps.clearInFlightPrompt(input.sessionKey, attemptInput.prompt)
-        throw new LlmError('Unable to restore the full prompt after ACP session reset', Err.PROCESS_EXIT)
+        throw agyLlmError('Unable to restore the full prompt after ACP session reset', Err.PROCESS_EXIT)
       }
     }
   }

@@ -1,6 +1,6 @@
 // Input role contracts for one agy attempt (extracted from attempt.ts so the
 // role decomposition stays well within the 600-line module budget).
-import type { Message } from '@deepseek-ai/dsh-llm'
+import type { RequestMessage as Message } from '../common/protocol.ts'
 import type { ManagedAccount, ModelFamily, RouteTier } from '../common/pool-types.ts'
 import type { AgyEvent, AgyTransportMode, PluginConfig } from '../common/types.ts'
 import type { SessionBinding } from '../common/session-binding.ts'

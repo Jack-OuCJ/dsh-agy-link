@@ -1,6 +1,6 @@
 // Pure prompt-text helpers: message flattening, harness-message sniffing,
 // image-ref collection, UTF-8 budget arithmetic and the ADR-7 history digest.
-import type { Message } from '@deepseek-ai/dsh-llm'
+import type { RequestMessage as Message } from '../common/protocol.ts'
 import { AGY_LINK_NOTICE_KIND } from '../common/agy-link-source.ts'
 import { PROVIDER_ID } from '../common/types.ts'
 import { isMirrorToolNotFoundText, MIRROR_TOOL_RELOAD_NOTICE } from '../common/mirror-error.ts'

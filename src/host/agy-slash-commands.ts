@@ -5,7 +5,7 @@ import type { CommandDefinition, CommandInvocation, CommandResult } from '@deeps
 import { DIRECT_AGY_SLASH_COMMANDS } from '../common/agy-slash-list.ts'
 import { PROVIDER_ID } from '../common/types.ts'
 import { handleGoal } from './commands/session.ts'
-import { err, ok, type CommandContext, type CommandDeps } from './commands/shared.ts'
+import { err, ok, withImageInput, type CommandContext, type CommandDeps } from './commands/shared.ts'
 import { handleCompact, handleFork, handleLearn } from './commands/slash-bridge.ts'
 
 export { DIRECT_AGY_SLASH_COMMANDS }
@@ -88,9 +88,8 @@ function dispatchUserTurn(
     const mismatch = validateAgyProvider(agent)
     if (mismatch) return err(mismatch)
   }
-  const attachments = (invocation?.attachments ?? []) as unknown as Array<{ type: 'image'; attachment: unknown }>
   const msg = createUserMessage({
-    content: [{ type: 'text', text }, ...(attachments as never[])],
+    content: [{ type: 'text', text }, ...(invocation?.attachments ?? [])],
     source: { kind: 'user' },
   })
   agent.followup(msg)
@@ -107,10 +106,10 @@ function buildDirectSpec(
   transformText?: (raw: string, deps: CommandDeps, invocation?: CommandInvocation) => string | CommandResult,
   onDispatchFailed?: (invocation?: CommandInvocation) => void,
 ): CommandDefinition {
-  return {
+  return withImageInput({
     name,
     description,
-    input: { hint, images: true },
+    input: { hint },
     handler: async (invocation) => {
       const raw = (invocation.rawInput ?? '').trim()
       if (requireInput && raw === '') return err(`Usage: /${name} ${hint}`)
@@ -129,7 +128,7 @@ function buildDirectSpec(
       const line = raw !== '' ? `/${targetCmd} ${raw}` : `/${targetCmd}`
       return dispatchUserTurn(invocation, line, true)
     },
-  }
+  })
 }
 
 function formatSwarmForward(raw: string, deps: CommandDeps): string {
@@ -204,12 +203,12 @@ export function agySlashCommandDefinitions(opts: AgySlashCommandsOpts): CommandD
       const sid = (inv?.agent as FollowupAgentLike | undefined)?.id
       if (sid !== undefined && String(sid) !== '') clearForcedPlan?.(String(sid))
     }),
-    {
+    withImageInput({
       name: 'agoal',
       description: 'Antigravity 长程目标：创建并立即启动首轮执行，或控制 status/pause/resume/complete（/agoal <目标>）',
-      input: { hint: '<目标描述> | status | pause | resume | complete | clear', images: true },
+      input: { hint: '<目标描述> | status | pause | resume | complete | clear' },
       handler: (invocation) => handleAgoalCommand(deps(), invocation),
-    },
+    }),
     buildDirectSpec('agrill', 'grill-me', 'Antigravity 设计拷问（/grill-me）：在当前对话发起交互式追问对齐方案（/agrill [主题]）', '[主题或决策范围]', false, deps),
     buildDirectSpec('aboost', 'boost', 'Antigravity 深度增强（/boost）：开启深度思考、多视角分析与严格验证（/aboost [任务]）', '[复杂任务]', false, deps),
     buildDirectSpec('aswarm', 'swarm', 'Antigravity 蜂群协作（/swarm）：拆分并行子任务直接开跑（/aswarm <任务>）', '<任务描述>', true, deps, formatSwarmForward),

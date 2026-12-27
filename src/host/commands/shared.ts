@@ -1,6 +1,6 @@
 // Shared shapes and helpers for the /agy command family. Command groups live in
 // sibling modules and are wired together by registry.ts.
-import type { CommandInvocation, CommandResult } from '@deepseek-ai/dsh-commands'
+import type { CommandDefinition, CommandInvocation, CommandResult } from '@deepseek-ai/dsh-commands'
 import type { AgyEvent, PluginConfig } from '../../common/types.ts'
 import type { AuthHelper } from '../auth.ts'
 import type { ModelCatalog } from '../models.ts'
@@ -125,6 +125,22 @@ export interface CommandContext {
 }
 
 export type CommandHandler = (deps: CommandDeps, ctx: CommandContext) => Promise<CommandResult> | CommandResult
+
+/** RC hosts admit images and files together; legacy hosts only understand `images`. */
+export function withImageInput(command: CommandDefinition & { input: { hint: string } }): CommandDefinition {
+  const input = { ...command.input, images: true, attachments: true }
+  return {
+    ...command,
+    input,
+    handler: invocation => {
+      // Reject the whole invocation before arming a plan, creating a goal or staging media.
+      if (invocation.attachments?.some(block => block.type !== 'image')) {
+        return err(`/${command.name} accepts only image attachments.`)
+      }
+      return command.handler(invocation)
+    },
+  }
+}
 
 export const HELP = [
   '**/agy** — Antigravity (agy CLI) bridge',

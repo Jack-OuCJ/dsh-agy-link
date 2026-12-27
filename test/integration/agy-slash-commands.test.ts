@@ -7,6 +7,7 @@ import type { Message } from '@deepseek-ai/dsh-llm'
 import { defaultConfig, PROVIDER_ID } from '../../src/common/types.ts'
 import { acpUpdateToAgyEvents, createAcpStreamState, extractAvailableCommands } from '../../src/features/acp/protocol.ts'
 import { agySlashCommandDefinitions, DIRECT_AGY_SLASH_COMMANDS } from '../../src/host/agy-slash-commands.ts'
+import { agyCommandDefinition } from '../../src/host/commands.ts'
 import { AgyAdapter } from '../../src/host/adapter.ts'
 import type { CommandDeps, GoalServiceLike } from '../../src/host/commands/shared.ts'
 import { RunRegistry } from '../../src/host/run-registry.ts'
@@ -101,6 +102,28 @@ test('acp protocol captures available_commands_update without emitting chat even
   assert.equal(cmds?.[1]?.inputHint, '<task>')
   const events = acpUpdateToAgyEvents('sid-1', update, createAcpStreamState())
   assert.deepEqual(events, [])
+})
+
+test('image commands accept the RC attachment protocol but reject files before any command effects', async () => {
+  const deps = {} as CommandDeps
+  const definitions = [agyCommandDefinition(deps), ...agySlashCommandDefinitions({
+    deps: () => deps,
+    armForcedPlan: () => assert.fail('must not arm plan mode for a file'),
+  })]
+  for (const name of ['agy', 'aplan', 'agoal']) {
+    const command = definitions.find(d => d.name === name)!
+    assert.equal(Reflect.get(command.input!, 'attachments'), true)
+    assert.equal(Reflect.get(command.input!, 'images'), true)
+    const result = await command.handler({
+      commandId: 'mixed-media' as never,
+      agent: { id: 'test', followup: () => assert.fail('must not send a file') } as never,
+      rawInput: 'image example',
+      attachments: [{ type: 'image' }, { type: 'file' }] as never,
+      signal: new AbortController().signal,
+    })
+    assert.equal(result.kind, 'error')
+    assert.match(result.text, /only image/i)
+  }
 })
 
 test('agySlashCommandDefinitions registers full a-prefix catalog, validates provider, and dispatches into current session', async () => {

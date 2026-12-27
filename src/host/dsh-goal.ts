@@ -9,7 +9,8 @@
 // it never calls DSH's external host tools directly. Without this bridge,
 // agy would report "Goal achieved" and exit, but DSH would consider the goal
 // still active and drive Round 2, Round 3... in an infinite loop.
-import type { Message, StreamChunk } from '@deepseek-ai/dsh-llm'
+import type { StreamChunk } from '@deepseek-ai/dsh-llm'
+import type { RequestMessage as Message } from '../common/protocol.ts'
 import { bridgeCall, nextBridgeCallId, type ExcludeUnavailable } from './host-tools.ts'
 export { resolveHostToolAccess, sdkDeclaresTool, toToolCallId, type HostToolAccess, type HostToolSupport } from './host-tools.ts'
 import { toolCallIdOf } from '../provider/continuation.ts'

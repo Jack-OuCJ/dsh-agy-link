@@ -12,7 +12,8 @@
 // arrives as an ordinary user message, so this hop ends without calling agy.
 // Skipped: agy auto-fills "User Skipped" itself when nobody answers, and gets
 // the same words from us.
-import type { Message, StreamChunk } from '@deepseek-ai/dsh-llm'
+import type { StreamChunk } from '@deepseek-ai/dsh-llm'
+import type { RequestMessage as Message } from '../common/protocol.ts'
 import { toolCallIdOf } from '../provider/continuation.ts'
 import { isToolResultMessage, textOf } from '../provider/prompt-text.ts'
 import { trailingNonSyntheticMessage } from './dsh-goal.ts'

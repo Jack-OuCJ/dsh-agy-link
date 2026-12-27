@@ -1,4 +1,4 @@
-import type { Message } from '@deepseek-ai/dsh-llm'
+import type { RequestMessage as Message } from '../common/protocol.ts'
 import { isSyntheticHarnessMessage, isToolResultMessage } from './prompt-text.ts'
 
 // Preserve a trailing tool-only continuation. When a new user/report follows,

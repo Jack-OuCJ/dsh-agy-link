@@ -6,7 +6,7 @@ import type { CommandDefinition, CommandInvocation, CommandResult } from '@deeps
 import type { PluginConfig } from '../common/types.ts'
 import type { HostServices } from './services.ts'
 import { dispatchCommand } from './commands/registry.ts'
-import { err, type CommandDeps, type GoalServiceLike } from './commands/shared.ts'
+import { err, withImageInput, type CommandDeps, type GoalServiceLike } from './commands/shared.ts'
 import { writeDoctorReport } from './diagnostics.ts'
 import { runAgyOnce } from './oneshot.ts'
 
@@ -75,7 +75,7 @@ export function buildAgyCommandDeps(opts: {
 }
 
 export function agyCommandDefinition(deps: CommandDeps): CommandDefinition {
-  return {
+  return withImageInput({
     name: 'agy',
     description: 'Antigravity (agy CLI) bridge: status, login, models, mode, diagnostics, goal',
     // Do not persist raw command input in durable session logs: `/agy import <refresh_token>`
@@ -83,9 +83,9 @@ export function agyCommandDefinition(deps: CommandDeps): CommandDefinition {
     recordInput: false,
     // Without `input`, DSH's composer treats `/agy <sub>` as an illegal bare
     // command and silently falls back to a normal chat message (issue #27).
-    input: { hint: '<status|pool|use|add-account|enable-account|disable-account|remove-account|refresh-quota|clear-cooldown|credits|reset-card|auth|auth-status|auth-code|import|auth-mode|fallback-order|pool-policy|gemini-key|image|goal|session|conversations|btw|fork|grill|learn|compact|mcp|plugins|agents|skills|sync-ecosystem|models|mode|sandbox|agent|settings|transport|wakeup|effort|dispatch|dispatch-retries|parallel|max-concurrent|workspace|add-dir|clear|doctor|help>', images: true },
+    input: { hint: '<status|pool|use|add-account|enable-account|disable-account|remove-account|refresh-quota|clear-cooldown|credits|reset-card|auth|auth-status|auth-code|import|auth-mode|fallback-order|pool-policy|gemini-key|image|goal|session|conversations|btw|fork|grill|learn|compact|mcp|plugins|agents|skills|sync-ecosystem|models|mode|sandbox|agent|settings|transport|wakeup|effort|dispatch|dispatch-retries|parallel|max-concurrent|workspace|add-dir|clear|doctor|help>' },
     handler: (invocation) => handle(deps, invocation.rawInput, invocation),
-  }
+  })
 }
 
 async function handle(deps: CommandDeps, raw: string, invocation?: CommandInvocation): Promise<CommandResult> {

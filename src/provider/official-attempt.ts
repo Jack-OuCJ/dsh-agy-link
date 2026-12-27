@@ -1,4 +1,5 @@
 import { LlmError } from '@deepseek-ai/dsh-llm'
+import { agyLlmError } from './llm-error.ts'
 import { Err } from '../common/types.ts'
 import type { AttemptDeps, AttemptInput } from './attempt.ts'
 import { createAttemptSlot, type AttemptSlot } from './attempt-slot.ts'
@@ -20,12 +21,12 @@ export async function runOfficialAttempt(deps: AttemptDeps, input: AttemptInput)
   let slot: AttemptSlot | undefined
   try {
     const conflict = officialAttemptConflict(input)
-    if (conflict) throw new LlmError(conflict, Err.AGY_ERROR)
-    if (!deps.runAcp) throw new LlmError('official_native requires an ACP driver', Err.AGY_ERROR)
+    if (conflict) throw agyLlmError(conflict, Err.AGY_ERROR)
+    if (!deps.runAcp) throw agyLlmError('official_native requires an ACP driver', Err.AGY_ERROR)
     slot = createAttemptSlot(await deps.acquire(input.signal), undefined, deps.log)
     if (input.signal?.aborted) throw new LlmError('ACP request aborted before dispatch', 'ABORTED')
     const rec = await deps.runAcp(deps, input, slot)
-    if (!rec) throw new LlmError('ACP unavailable; official_native will not retry in CLI print mode', Err.AGY_ERROR)
+    if (!rec) throw agyLlmError('ACP unavailable; official_native will not retry in CLI print mode', Err.AGY_ERROR)
     return rec
   } catch (err) {
     slot?.releaseOnce()
